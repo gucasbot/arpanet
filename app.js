@@ -178,15 +178,15 @@ const ACTIONS = {
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, ":NCPTN 13\r", { waitFor: /Please type "HELP ARPA"|Open\r?\n/, timeout: 25000 }],
       route: { path: PATH_MIT_STANFORD, label: "MIT to Stanford" } },
-    { id: "su-login", label: "Log in to Stanford as a guest", desc: "Logs in at Stanford with the guest account.", cmd: "LOGIN NET,GUE",
+    { id: "su-login", label: "Log in to Stanford as a guest", desc: "Logs in at Stanford with the guest account. If Stanford asks for your name, type one and press Enter.", cmd: "LOGIN NET,GUE",
       when: (st) => st.remote === "su-ai" && !st.remoteLoggedIn,
       steps: [{ waitFor: /Please type "HELP ARPA"|\n\./, timeout: 15000 }, "LOGIN NET,GUE\r", { waitFor: /JOB \d+\s+Stanford/, timeout: 8000 }] },
     { id: "su-who", label: "See who is on at Stanford", desc: "Asks Stanford who is logged in.", cmd: "WHO",
       when: (st) => st.remote === "su-ai" && st.remoteLoggedIn,
-      steps: ["WHO\r", { waitNew: /^EXIT|^.*jobs logged in/m, timeout: 12000 }, { wait: 1500 }] },
+      steps: ["WHO\r", { wait: 2500 }] },
     { id: "su-jobs", label: "List the jobs running at Stanford", desc: "Asks Stanford for its job list.", cmd: "SYSTAT",
       when: (st) => st.remote === "su-ai" && st.remoteLoggedIn,
-      steps: ["SYSTAT\r", { waitNew: /EXIT/, timeout: 15000 }, { wait: 1500 }] },
+      steps: ["SYSTAT\r", { wait: 2500 }] },
     { id: "su-back", label: "Disconnect from Stanford", desc: "Closes the connection and returns to MIT.", cmd: "",
       when: (st) => st.remote === "su-ai",
       steps: ["\x1e", { waitFor: /TELNET>/, timeout: 5000 }, "C\r", { waitFor: /Confirm/, timeout: 4000 }, "Y\r", { waitFor: /TELNET>/, timeout: 4000 }, "Q\r", { wait: 1200 }] },
@@ -224,12 +224,12 @@ const ACTIONS = {
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, "TELNET SU-AI\r", { waitFor: /Please type "HELP ARPA"|SU-AI is complete/, timeout: 25000 }],
       route: { path: PATH_BBN_STANFORD, label: "BBN to Stanford" } },
-    { id: "su-login", label: "Log in to Stanford as a guest", desc: "Logs in at Stanford with the guest account.", cmd: "LOGIN NET,GUE",
+    { id: "su-login", label: "Log in to Stanford as a guest", desc: "Logs in at Stanford with the guest account. If Stanford asks for your name, type one and press Enter.", cmd: "LOGIN NET,GUE",
       when: (st) => st.remote === "su-ai" && !st.remoteLoggedIn,
       steps: [{ waitFor: /Please type "HELP ARPA"|\n\./, timeout: 15000 }, "LOGIN NET,GUE\r", { waitFor: /JOB \d+\s+Stanford/, timeout: 8000 }] },
     { id: "su-who", label: "See who is on at Stanford", desc: "Asks Stanford who is logged in.", cmd: "WHO",
       when: (st) => st.remote === "su-ai",
-      steps: ["WHO\r", { waitNew: /^EXIT|^.*jobs logged in/m, timeout: 12000 }, { wait: 1500 }] },
+      steps: ["WHO\r", { wait: 2500 }] },
     { id: "mit", label: "Connect to MIT over the ARPANET", desc: "Starts MIT if needed, then connects from BBN.", cmd: "TELNET MIT-AI",
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "mit-ai" }, { waitOnline: "mit-ai" }, "TELNET MIT-AI\r", { waitFor: /MIT-AI is complete|Welcome to ITS/, timeout: 25000 }],
@@ -376,7 +376,7 @@ function renderActions() {
   actionsEl.appendChild(status);
   const note = document.createElement("p");
   note.className = "about-inline";
-  if (st.remote === "su-ai") note.textContent = "You are connected to the Stanford PDP-10, which runs WAITS. Stanford's guest login is LOGIN NET,GUE. WHO lists who is logged in.";
+  if (st.remote === "su-ai") note.textContent = "You are connected to the Stanford PDP-10, which runs WAITS. Stanford's guest login is LOGIN NET,GUE. WHO lists who is logged in. If Stanford asks for your name, type one and press Enter.";
   else if (st.remote === "bbn-tenex") note.textContent = "You are connected to the BBN PDP-10, which runs TENEX. Log in as GUEST if asked.";
   else if (st.remote === "mit-ai") note.textContent = "You are connected to the MIT PDP-10, which runs ITS. Commands usually start with a colon.";
   else note.textContent = about.blurb;
@@ -584,6 +584,18 @@ function filterNoise(st, text) {
   if (st.host.id !== "su-ai") return text;
   let s = (st.lineCarry || "") + text;
   st.lineCarry = "";
+  // Consume leftover line endings when a removed message ended at a chunk boundary.
+  if (st.noiseNewline) {
+    if (s.startsWith("\r\n")) { s = s.slice(2); st.noiseNewline = false; }
+    else if (s.startsWith("\n")) { s = s.slice(1); st.noiseNewline = false; }
+    else if (s === "\r") { st.lineCarry = ""; st.noiseCR = true; return ""; }
+    else if (!s.length) return "";
+    else st.noiseNewline = false;
+  } else if (st.noiseCR) {
+    st.noiseCR = false;
+    if (s.startsWith("\n")) s = s.slice(1);
+  }
+
   const noise = "DKB LOST PIA";
   let holdAt = -1;
   const ctrl = s.lastIndexOf("\x01");
@@ -595,9 +607,14 @@ function filterNoise(st, text) {
     st.lineCarry = s.slice(holdAt);
     s = s.slice(0, holdAt);
   }
-  s = s.replace(/\x01\d{1,2} [A-Z]{3} \d{2} \d{4}(?:\r?\n)?/g, "");
-  s = s.replace(/\x01[^\r\n]*/g, "");
-  s = s.replace(/DKB LOST PIA(?:\r?\n)?/g, "");
+
+  s = s.replace(/\x01[^\r\n]*(?:\r?\n)?|DKB LOST PIA(?:\r?\n)?/g, (m, offset, whole) => {
+    if (offset + m.length === whole.length && !st.lineCarry) {
+      if (!m.endsWith("\n") && !m.endsWith("\r")) st.noiseNewline = true;
+      else if (m.endsWith("\r")) st.noiseCR = true;
+    }
+    return "";
+  });
   return s;
 }
 
@@ -760,18 +777,6 @@ function bootHost(hostId) {
       let text = filterNoise(st, raw);
       text = rewriteErase(st, text);
       writeToTerminal(st, text);
-      if (st.remote === "su-ai" && st.autoGuestName) {
-        st.promptTail = ((st.promptTail || "") + raw).slice(-200);
-        if (/What is your name, please\?/.test(st.promptTail)) {
-          st.promptTail = "";
-          setTimeout(() => {
-            if (st.remote === "su-ai" && st.autoGuestName) {
-              st.inputLine = [];
-              hostInput(st, "GUEST\r");
-            }
-          }, 100);
-        }
-      }
       if (st.phase !== "online") {
         if (
           (hostId === "bbn-tenex" && st.textBuf.includes("TENEX IN OPERATION")) ||
@@ -842,17 +847,9 @@ async function runAction(hostId, actionId) {
   renderActions();
   try {
     let st = hostState.get(hostId);
-    if (actionId === "su-login") st.autoGuestName = true;
     for (const step of act.steps) {
       if (typeof step === "string") {
         await typeSlowly(st, step);
-      } else if (step.waitNew) {
-        const start = st.textBuf.length;
-        const t0 = performance.now();
-        while (performance.now() - t0 < step.timeout) {
-          if (step.waitNew.test(st.textBuf.slice(start))) break;
-          await sleep(150);
-        }
       } else if (step.wait) {
         await sleep(step.wait);
       } else if (step.waitFor) {
