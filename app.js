@@ -232,7 +232,15 @@ function updateTerminalView() {
     for (const [id, s] of hostState.entries()) {
       if (s.el) s.el.style.display = id === selectedHostId ? "block" : "none";
     }
-    if (st.fit) {
+    if (st.term && !st.opened) {
+      st.opened = true;
+      st.term.open(st.el);
+      try { st.fit.fit(); } catch {}
+      for (const ch of st.pendingBytes) st.term.write(ch);
+      st.pendingBytes = [];
+      st.term.scrollToBottom();
+      st.term.focus();
+    } else if (st.fit) {
       requestAnimationFrame(() => {
         try { st.fit.fit(); st.term.scrollToBottom(); st.term.focus(); } catch {}
       });
@@ -262,7 +270,7 @@ function ensureTerminal(st) {
   });
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.open(el);
+  st.opened = false; st.pendingBytes = [];
   term.onData((data) => {
     if (st.conSAB) pushConsoleInput(st.conSAB, data);
   });
@@ -293,8 +301,7 @@ function bootHost(hostId) {
       updateTerminalView();
     } else if (msg.type === "output") {
       const bytes = new Uint8Array(msg.bytes);
-      if (!termMount.hidden && st.el.style.display !== "none" && !st._fitted && termMount.clientHeight > 50) { st._fitted = true; try { st.fit.fit(); } catch {} }
-      st.term.write(bytes, () => st.term.scrollToBottom());
+      if (st.opened) { st.term.write(bytes, () => st.term.scrollToBottom()); } else { st.pendingBytes.push(bytes); }
       const txt = new TextDecoder("latin1").decode(bytes);
       st.textBuf += txt;
       if (st.textBuf.length > 32000) st.textBuf = st.textBuf.slice(-24000);
