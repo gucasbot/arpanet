@@ -222,7 +222,7 @@ const ACTIONS = {
       steps: ["\x03", { waitFor: /@/, timeout: 5000 }, { wait: 300 }, "LOGIN GUEST SECRET 1\r", { waitFor: /JOB \d+ ON TTY/, timeout: 6000 }] },
     { id: "stanford", label: "Connect to Stanford over the ARPANET", desc: "Starts Stanford if needed, then connects from BBN.", cmd: "TELNET SU-AI", primary: true,
       when: (st) => st.loggedIn && !st.remote,
-      steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, "TELNET SU-AI\r", { waitFor: /Please type "HELP ARPA"|SU-AI is complete/, timeout: 25000 }],
+      steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, { bbnTelnet: "SU-AI", dest: "su-ai" }],
       route: { path: PATH_BBN_STANFORD, label: "BBN to Stanford" } },
     { id: "su-login", label: "Log in to Stanford as a guest", desc: "Logs in at Stanford with the guest account. If Stanford asks for your name, type one and press Enter.", cmd: "LOGIN NET,GUE",
       when: (st) => st.remote === "su-ai" && !st.remoteLoggedIn,
@@ -232,7 +232,7 @@ const ACTIONS = {
       steps: ["WHO\r", { wait: 2500 }] },
     { id: "mit", label: "Connect to MIT over the ARPANET", desc: "Starts MIT if needed, then connects from BBN.", cmd: "TELNET MIT-AI",
       when: (st) => st.loggedIn && !st.remote,
-      steps: [{ boot: "mit-ai" }, { waitOnline: "mit-ai" }, "TELNET MIT-AI\r", { waitFor: /MIT-AI is complete|Welcome to ITS/, timeout: 25000 }],
+      steps: [{ boot: "mit-ai" }, { waitOnline: "mit-ai" }, { bbnTelnet: "MIT-AI", dest: "mit-ai" }],
       route: { path: PATH_MIT_BBN, label: "BBN to MIT" } },
     { id: "who", label: "See who is logged in", desc: "Shows who is on BBN.", cmd: "SYSTAT",
       when: (st) => st.loggedIn && !st.remote,
@@ -653,8 +653,8 @@ function trackSession(st, text) {
   };
   scan(/Open connection to 13(?!\d)|SU-AI is complete/g, "su-ai");
   scan(/Open connection to 361(?!\d)/g, "bbn-tenex");
-  if (st.host.id === "bbn-tenex" && /TELNET MIT-AI/.test(all)) {
-    scan(/MIT-AI is complete|KA ITS[^\r\n]*IN OPERATION/g, "mit-ai");
+  if (st.host.id === "bbn-tenex" && /TELNET|User Telnet/.test(all)) {
+    scan(/MIT-AI is complete|KA ITS[^\r\n]*IN OPERATION|Welcome to ITS!/g, "mit-ai");
   }
   scan(/JOB \d+\s+Stanford/g, "su-login");
   scan(/JOB \d+ ON TTY/g, "bbn-login");
@@ -667,7 +667,7 @@ function trackSession(st, text) {
     } else if (kind === "bbn-tenex" && !st.remote) {
       st.remote = "bbn-tenex"; st.remoteLoggedIn = false;
       setRoute(st, PATH_MIT_BBN, "to BBN");
-    } else if (kind === "mit-ai") {
+    } else if (kind === "mit-ai" && st.remote !== "mit-ai") {
       st.remote = "mit-ai"; setRoute(st, PATH_MIT_BBN, "to MIT");
     } else if (kind === "su-login" && st.remote === "su-ai") {
       st.remoteLoggedIn = true;
@@ -858,6 +858,35 @@ async function runAction(hostId, actionId) {
         while (performance.now() - t0 < step.timeout) {
           if (step.waitFor.test(st.textBuf.slice(Math.max(0, start - 400)))) break;
           await sleep(150);
+        }
+      } else if (step.bbnTelnet) {
+        const dst = hostState.get(step.dest);
+        const tReady = performance.now();
+        while (performance.now() - tReady < 15000) {
+          const imp = impState.get(dst.host.imp);
+          if (dst.phase === "online" && imp?.hiReady?.[dst.host.hostIdx + 1]) break;
+          setStatus("Waiting for " + dst.host.name + " to join the network");
+          await sleep(250);
+        }
+        let insideTelnet = false;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          setStatus(attempt === 0 ? "Running: " + act.label : dst.host.name + " is not ready yet. Trying again");
+          const start = st.textBuf.length;
+          await typeSlowly(st, (insideTelnet ? "" : "TELNET ") + step.bbnTelnet + "\r");
+          const t0 = performance.now();
+          let failed = false;
+          while (performance.now() - t0 < 25000) {
+            const out = st.textBuf.slice(start);
+            if (st.remote === step.dest) break;
+            if (/is incomplete,[\s\S]*\n[^\n]*\n#/.test(out) || /because host is disconnected\.\s*\r?\n#/.test(out)) {
+              failed = true;
+              break;
+            }
+            await sleep(150);
+          }
+          if (!failed) break;
+          insideTelnet = true;
+          await sleep(4000);
         }
       } else if (step.goto) {
         selectAndBootHost(step.goto);
