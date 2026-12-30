@@ -237,6 +237,9 @@ const ACTIONS = {
     { id: "who", label: "See who is logged in", desc: "Shows who is on BBN.", cmd: "SYSTAT",
       when: (st) => st.loggedIn && !st.remote,
       steps: ["SYSTAT\r"] },
+    { id: "time", label: "Show the time", desc: "Asks BBN for the date and time.", cmd: "DAYTIME",
+      when: (st) => st.loggedIn && !st.remote,
+      steps: ["DAYTIME\r"] },
     { id: "files", label: "List files", desc: "Lists files in the guest directory.", cmd: "DIRECTORY",
       when: (st) => st.loggedIn && !st.remote,
       steps: ["DIRECTORY\r"] },
@@ -480,70 +483,98 @@ function effectiveOS(st) {
   return st.remote || st.host.id;
 }
 
+// Track typed characters so an erase only rewrites the echo of the character removed.
+function hostInput(st, data) {
+  if (typeof data === "string") {
+    for (const ch of data) {
+      const os = effectiveOS(st);
+      if (os === "su-ai" && st.waitsDeleting) {
+        (st.eraseQueue ||= []).push({ type: "close", at: performance.now() });
+        st.waitsDeleting = false;
+      }
+      if (ch === "\r" || ch === "\n" || ch === "\x03" || ch === "\x1a" || ch === "\x15") {
+        st.inputLine = [];
+      } else if (ch >= " " && ch.charCodeAt(0) !== 127) {
+        (st.inputLine ||= []).push(ch);
+      }
+    }
+  }
+  return pushConsoleInput(st.conSAB, data);
+}
+
 function sendErase(st) {
   if (!st.conSAB) return;
   const os = effectiveOS(st);
-  st.erase = { os, at: performance.now(), stage: 0 };
+  const expected = st.inputLine && st.inputLine.length ? st.inputLine.pop() : null;
+  const consecutive = os === "su-ai" && !!st.waitsDeleting;
+  if (os === "su-ai") st.waitsDeleting = true;
+  const q = (st.eraseQueue ||= []);
+  // Earlier erases may still be waiting; give queued entries a fresh window.
+  const now = performance.now();
+  for (const item of q) item.at = now;
+  q.push({ type: "erase", os, expected, consecutive, stage: 0, at: now });
   // TENEX deletes one character with Ctrl-A (rubout deletes the whole line).
   // ITS and WAITS delete one character with rubout (DEL, 0x7f).
   pushConsoleInput(st.conSAB, os === "bbn-tenex" ? "\x01" : "\x7f");
 }
 
-// Rewrite the host's erase echo into a modern "move back, erase, move back".
-// WAITS (Stanford), including over telnet, echoes the first rubout as
-// backslash + deleted character, later rubouts as the deleted character only,
-// and a closing backslash when normal typing resumes.
-function takeWaitsClose(st, text) {
-  if (!st.waitsClose || !text) return text;
-  if (performance.now() - st.waitsClose > 4000) { st.waitsClose = 0; return text; }
-  const idx = text.indexOf("\\");
-  if (idx < 0) return text;
-  st.waitsClose = 0;
-  return text.slice(0, idx) + text.slice(idx + 1);
-}
-
+// ITS echoes the deleted character. WAITS echoes a backslash, the deleted
+// character(s), and a closing backslash when normal typing resumes.
+// TENEX echoes a backslash and the deleted character.
 function rewriteErase(st, text) {
-  let input = text;
-  if (st.waitsClose && performance.now() - st.waitsClose > 4000) st.waitsClose = 0;
-  if (!st.erase) return takeWaitsClose(st, input);
-  if (performance.now() - st.erase.at > 2500) { st.erase = null; return input; }
+  const q = st.eraseQueue;
+  if (!q || !q.length) return text.replace(/\x7f/g, "");
   let out = "";
-  let i = 0;
   const printable = (c) => c >= " " && c.charCodeAt(0) !== 127;
-  while (i < input.length) {
-    const e = st.erase;
-    if (!e) {
-      out += takeWaitsClose(st, input.slice(i));
-      break;
-    }
-    const c = input[i];
-    if (e.os === "mit-ai") {
-      st.erase = null;
-      if (printable(c)) { out += "\b \b"; i++; }
-      else { out += c; i++; }
+  const matches = (e, c) => {
+    if (!printable(c)) return false;
+    if (e.expected == null) return true;
+    return c.toUpperCase() === e.expected.toUpperCase();
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c.charCodeAt(0) === 127) continue;
+    const now = performance.now();
+    while (q.length && now - q[0].at > 15000) q.shift();
+    const e = q[0];
+    if (!e) { out += c; continue; }
+
+    if (e.type === "close") {
+      if (c === "\\") { q.shift(); continue; }
+      out += c;
       continue;
     }
-    if (e.os === "su-ai") {
-      // BBN's TELNET echoes the rubout itself (DEL) before Stanford's echo.
-      if (c.charCodeAt(0) === 127) { i++; continue; }
-      if (e.stage === 0 && c === "\\") { e.stage = 1; i++; continue; }
-      st.erase = null;
-      st.waitsClose = performance.now();
-      if (printable(c)) { out += "\b \b"; i++; }
-      else { out += c; i++; }
+
+    if (e.os === "mit-ai" || (e.os === "su-ai" && e.consecutive)) {
+      if (matches(e, c)) {
+        out += "\b \b";
+        q.shift();
+      } else if (!printable(c) || e.expected != null) {
+        // Unsolicited system output can arrive before the erase echo.
+        out += c;
+      } else {
+        out += c;
+        q.shift();
+      }
       continue;
     }
-    // TENEX echoes a backslash, then the deleted character.
+
     if (e.stage === 0) {
-      if (c === "\\") { e.stage = 1; i++; continue; }
-      st.erase = null;
-      out += c; i++;
+      if (c === "\\") { e.stage = 1; continue; }
+      out += c;
+      // Unknown erased character and unrelated printable output: if this is
+      // TENEX or WAITS, their initial erase echo should still start with \\.
       continue;
     }
-    st.erase = null;
-    out += "\b \b";
-    if (printable(c) && c !== "\\") i++;
-    else { out += c; i++; }
+    if (!printable(c)) { out += c; continue; }
+    if (matches(e, c)) {
+      out += "\b \b";
+      q.shift();
+    } else {
+      // Not the expected echo. Restore the backslash we held and keep looking.
+      e.stage = 0;
+      out += "\\" + c;
+    }
   }
   return out;
 }
@@ -590,16 +621,50 @@ function trackSession(st, text) {
   } else if (st.host.id === "bbn-tenex") {
     if (/JOB \d+ ON TTY/.test(all)) st.loggedIn = true;
   }
-  const recent = st.textBuf.slice(-1200);
-  if (!st.remote && /Open connection to 13|SU-AI is complete/.test(recent) && !/SU-AI is incomplete/.test(recent)) {
-    st.remote = "su-ai"; st.remoteLoggedIn = false;
-    setRoute(st, st.host.id === "mit-ai" ? PATH_MIT_STANFORD : PATH_BBN_STANFORD, "to Stanford");
+  // Only act on messages that end in this chunk, so reconnecting or
+  // disconnecting does not replay older connection messages.
+  const tail = st.sessionTail || "";
+  const combined = tail + text;
+  st.sessionTail = combined.slice(-160);
+  const events = [];
+  const scan = (re, kind) => {
+    for (const m of combined.matchAll(re)) {
+      const end = m.index + m[0].length;
+      if (end > tail.length) events.push({ end, kind });
+    }
+  };
+  scan(/Open connection to 13(?!\d)|SU-AI is complete/g, "su-ai");
+  scan(/Open connection to 361(?!\d)/g, "bbn-tenex");
+  if (st.host.id === "bbn-tenex" && /TELNET MIT-AI/.test(all)) {
+    scan(/MIT-AI is complete|KA ITS[^\r\n]*IN OPERATION/g, "mit-ai");
   }
-  if (!st.remote && /Open connection to 361/.test(recent)) { st.remote = "bbn-tenex"; st.remoteLoggedIn = false; setRoute(st, PATH_MIT_BBN, "to BBN"); }
-  if (/MIT-AI is complete|KA ITS.*IN OPERATION/.test(text) && st.host.id === "bbn-tenex" && /TELNET MIT-AI/.test(all)) { st.remote = "mit-ai"; setRoute(st, PATH_MIT_BBN, "to MIT"); }
-  if (st.remote === "su-ai" && /JOB \d+\s+Stanford/.test(text)) st.remoteLoggedIn = true;
-  if (st.remote === "bbn-tenex" && /JOB \d+ ON TTY/.test(text)) st.remoteLoggedIn = true;
-  if (st.remote && /Quit|Connection closed|Closed\./.test(st.textBuf.slice(-80))) { st.remote = null; st.remoteLoggedIn = false; st.route = null; updateRouteNote(); }
+  scan(/JOB \d+\s+Stanford/g, "su-login");
+  scan(/JOB \d+ ON TTY/g, "bbn-login");
+  scan(/Quit|Connection closed|Closed\./g, "close");
+  events.sort((x, y) => x.end - y.end);
+  for (const { kind } of events) {
+    if (kind === "su-ai" && !st.remote) {
+      st.remote = "su-ai"; st.remoteLoggedIn = false;
+      setRoute(st, st.host.id === "mit-ai" ? PATH_MIT_STANFORD : PATH_BBN_STANFORD, "to Stanford");
+    } else if (kind === "bbn-tenex" && !st.remote) {
+      st.remote = "bbn-tenex"; st.remoteLoggedIn = false;
+      setRoute(st, PATH_MIT_BBN, "to BBN");
+    } else if (kind === "mit-ai") {
+      st.remote = "mit-ai"; setRoute(st, PATH_MIT_BBN, "to MIT");
+    } else if (kind === "su-login" && st.remote === "su-ai") {
+      st.remoteLoggedIn = true;
+    } else if (kind === "bbn-login" && st.remote === "bbn-tenex") {
+      st.remoteLoggedIn = true;
+    } else if (kind === "close" && st.remote) {
+      st.remote = null; st.remoteLoggedIn = false; st.route = null; updateRouteNote();
+    } else {
+      continue;
+    }
+    if (kind === "su-ai" || kind === "bbn-tenex" || kind === "mit-ai" || kind === "close") {
+      st.inputLine = [];
+      st.waitsDeleting = false;
+    }
+  }
 }
 
 function setRoute(st, path, label) {
@@ -653,7 +718,7 @@ function ensureTerminal(st) {
     if (!st.conSAB) return;
     // Pasted or mobile input can contain DEL too.
     if (data === "\x7f" || data === "\b") { sendErase(st); return; }
-    pushConsoleInput(st.conSAB, data);
+    hostInput(st, data);
   });
   st.el = el;
   st.term = term;
@@ -750,7 +815,7 @@ async function waitOnline(hostId, timeout = 180000) {
 async function typeSlowly(st, str) {
   // Type visibly, one character at a time, like a person would.
   for (const ch of str) {
-    pushConsoleInput(st.conSAB, ch);
+    hostInput(st, ch);
     await sleep(ch === "\r" ? 120 : 55);
   }
 }
@@ -1061,7 +1126,7 @@ window.__arpanet = {
   sendInput: (id, str) => {
     const st = hostState.get(id);
     if (!st || !st.conSAB) return false;
-    pushConsoleInput(st.conSAB, str);
+    hostInput(st, str);
     return true;
   },
 };
