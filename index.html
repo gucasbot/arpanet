@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ARPANET (1973) in a browser tab</title>
+  <meta name="description" content="The September 1973 ARPANET running locally in WebAssembly: 10 original Honeywell 316 IMP routers and 3 vintage PDP-10 computers (MIT ITS, Stanford WAITS, BBN TENEX)." />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <script src="./vendor/coi-serviceworker.min.js"></script>
+  <link rel="stylesheet" href="./vendor/xterm.css" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div class="title-row">
+        <h1>arpanet</h1>
+        <div class="net-pill" id="net-pill">
+          <span class="dot" id="net-dot"></span>
+          <span id="net-status">starting 10 IMP routers…</span>
+        </div>
+      </div>
+      <p class="subtitle">
+        The September 1973 ARPANET running locally in your browser. Ten simulated Honeywell 316 IMP routers run their original 1973 BBN firmware; click any host to boot its PDP-10 and log in across the country.
+      </p>
+    </header>
+
+    <div class="unsupported" id="unsupported-banner" hidden>
+      <strong>Browser requirement:</strong> This demo runs 10+ simulated computers in parallel using <code>SharedArrayBuffer</code>, which isn’t available in this browser context. Try desktop Chrome, Edge, or Firefox (or reload once so the cross-origin service worker activates).
+    </div>
+
+    <div class="mobile-note" id="mobile-note" hidden>
+      Running 10 routers and PDP-10 hosts works best on a desktop browser with a keyboard.
+    </div>
+
+    <section class="map-card">
+      <div class="map-toolbar">
+        <span class="map-title">September 1973 Logical Map</span>
+        <div class="map-legend">
+          <span class="leg"><i class="sw sw-live"></i>10 live IMPs</span>
+          <span class="leg"><i class="sw sw-pkt"></i>live packets</span>
+          <span class="leg"><i class="sw sw-dim"></i>32 historical IMPs</span>
+        </div>
+        <span class="pkt-counter" id="pkt-counter">0 packets</span>
+      </div>
+      <div class="map-wrap" id="map-wrap">
+        <canvas id="map-canvas"></canvas>
+      </div>
+    </section>
+
+    <section class="hosts-row" id="hosts-row">
+      <!-- Filled by app.js -->
+    </section>
+
+    <section class="terminal-card" id="terminal-card">
+      <div class="term-header">
+        <div class="term-tabs" id="term-tabs"></div>
+        <div class="term-actions">
+          <button class="btn-sm" id="btn-ctrlz" title="Send Ctrl-Z (ITS DDT prompt)">Ctrl-Z</button>
+          <button class="btn-sm" id="btn-ctrlc" title="Send Ctrl-C (TENEX EXEC prompt)">Ctrl-C</button>
+          <button class="btn-sm" id="btn-ctrlcaret" title="Send Ctrl-^ (ITS TELNET escape)">Ctrl-^</button>
+        </div>
+      </div>
+
+      <div class="guide-bar" id="guide-bar">
+        <span class="guide-label">Try it:</span>
+        <span id="guide-text">Click <strong>MIT-AI</strong> and <strong>SU-AI</strong> above to boot them (or <strong>BBN-TENEX</strong> for a 2.2 MB quick start).</span>
+      </div>
+
+      <div class="term-body">
+        <div class="term-empty" id="term-empty">
+          <p>Select a host on the map or above to boot it and open its console.</p>
+          <div class="quick-boots">
+            <button class="btn-primary" data-quick-boot="bbn-tenex">Boot BBN-TENEX (2.2 MB)</button>
+            <button class="btn-secondary" data-quick-boot="mit-ai">Boot MIT-AI (87 MB)</button>
+            <button class="btn-secondary" data-quick-boot="su-ai">Boot SU-AI (77 MB)</button>
+          </div>
+        </div>
+        <div class="term-progress" id="term-progress" hidden>
+          <div class="prog-title" id="prog-title">Downloading disk images…</div>
+          <div class="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+          <div class="prog-sub" id="prog-sub">Cached locally in browser storage after first load.</div>
+        </div>
+        <div class="term-mount" id="term-mount" hidden></div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p>
+        Built from <a href="https://github.com/aap/arpanet-zoo" target="_blank" rel="noreferrer">Arpanet Zoo</a> by Angelo Papenhoff and Oscar Vermeulen (<a href="https://obsolescence.dev/arpanet_zoo.html" target="_blank" rel="noreferrer">obsolescence.dev</a>).
+        Emulators: <a href="https://github.com/open-simh/simh" target="_blank" rel="noreferrer">Open SIMH</a> (H316 IMP) and <a href="https://github.com/aap/ka10-simh" target="_blank" rel="noreferrer">ka10-simh</a> (Richard Cornwell / aap PDP-10), compiled to WebAssembly.
+        Vintage systems: BBN IMP 3050 (1973), MIT ITS 1652, Stanford WAITS 6.17/K (SAILDART), BBN TENEX 1.34.0.
+      </p>
+    </footer>
+  </div>
+
+  <script src="./vendor/xterm.js"></script>
+  <script src="./vendor/xterm-addon-fit.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

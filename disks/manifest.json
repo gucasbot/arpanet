@@ -1,0 +1,143 @@
+{
+  "bbn-tenex": {
+    "rawMB": 272.56,
+    "ramMB": 7.86,
+    "gzMB": 2.17,
+    "files": [
+      {
+        "file": "pack0.3330.sdsk.gz",
+        "rawBytes": 46192896,
+        "ramBytes": 1376256,
+        "gzBytes": 230285,
+        "chunks": 705,
+        "zeroChunks": 684,
+        "fillerChunks": 0,
+        "dataChunks": 21
+      },
+      {
+        "file": "pack1.3330.sdsk.gz",
+        "rawBytes": 46116864,
+        "ramBytes": 1245184,
+        "gzBytes": 334187,
+        "chunks": 704,
+        "zeroChunks": 685,
+        "fillerChunks": 0,
+        "dataChunks": 19
+      },
+      {
+        "file": "pack2.3330.sdsk.gz",
+        "rawBytes": 46854144,
+        "ramBytes": 2490368,
+        "gzBytes": 889472,
+        "chunks": 715,
+        "zeroChunks": 677,
+        "fillerChunks": 0,
+        "dataChunks": 38
+      },
+      {
+        "file": "pack3.3330.sdsk.gz",
+        "rawBytes": 46114560,
+        "ramBytes": 1179648,
+        "gzBytes": 303402,
+        "chunks": 704,
+        "zeroChunks": 686,
+        "fillerChunks": 0,
+        "dataChunks": 18
+      },
+      {
+        "file": "pack4.3330.sdsk.gz",
+        "rawBytes": 87277824,
+        "ramBytes": 1572864,
+        "gzBytes": 408682,
+        "chunks": 1332,
+        "zeroChunks": 1308,
+        "fillerChunks": 0,
+        "dataChunks": 24
+      }
+    ]
+  },
+  "mit-ai": {
+    "rawMB": 330.14,
+    "ramMB": 282.79,
+    "gzMB": 87.15,
+    "files": [
+      {
+        "file": "rp03.0.sdsk.gz",
+        "rawBytes": 82534400,
+        "ramBytes": 69599232,
+        "gzBytes": 21573726,
+        "chunks": 1260,
+        "zeroChunks": 0,
+        "fillerChunks": 198,
+        "dataChunks": 1062
+      },
+      {
+        "file": "rp03.1.sdsk.gz",
+        "rawBytes": 82534400,
+        "ramBytes": 70320128,
+        "gzBytes": 20825676,
+        "chunks": 1260,
+        "zeroChunks": 8,
+        "fillerChunks": 179,
+        "dataChunks": 1073
+      },
+      {
+        "file": "rp03.2.sdsk.gz",
+        "rawBytes": 82534400,
+        "ramBytes": 72548352,
+        "gzBytes": 24041404,
+        "chunks": 1260,
+        "zeroChunks": 3,
+        "fillerChunks": 150,
+        "dataChunks": 1107
+      },
+      {
+        "file": "rp03.3.sdsk.gz",
+        "rawBytes": 82534400,
+        "ramBytes": 70320128,
+        "gzBytes": 20713820,
+        "chunks": 1260,
+        "zeroChunks": 2,
+        "fillerChunks": 185,
+        "dataChunks": 1073
+      }
+    ]
+  },
+  "su-ai": {
+    "rawMB": 618.41,
+    "ramMB": 618.53,
+    "gzMB": 76.84,
+    "files": [
+      {
+        "file": "SYS000.ckd.sdsk.gz",
+        "rawBytes": 206136832,
+        "ramBytes": 206176256,
+        "gzBytes": 56424756,
+        "chunks": 3146,
+        "zeroChunks": 0,
+        "fillerChunks": 0,
+        "dataChunks": 3146
+      },
+      {
+        "file": "SYS001.ckd.sdsk.gz",
+        "rawBytes": 206136832,
+        "ramBytes": 206176256,
+        "gzBytes": 18958887,
+        "chunks": 3146,
+        "zeroChunks": 0,
+        "fillerChunks": 0,
+        "dataChunks": 3146
+      },
+      {
+        "file": "SYS002.ckd.sdsk.gz",
+        "rawBytes": 206136832,
+        "ramBytes": 206176256,
+        "gzBytes": 1458345,
+        "chunks": 3146,
+        "zeroChunks": 0,
+        "fillerChunks": 0,
+        "dataChunks": 3146
+      }
+    ]
+  }
+}
