@@ -687,3 +687,22 @@ code, kbd { background: transparent; border: 0; }
 @media (max-width: 1150px) {
  .term-header { flex-wrap: wrap; }
 }
+
+/* Light structural rules in the style of a printed document */
+.topbar { border-bottom: 1px solid #c8c0ac; padding-bottom: 10px; }
+.term-header { border-bottom: 1px solid #ddd6c5; padding-bottom: 0; margin-bottom: 8px; }
+.machine-tab, .machine-tab.active, .machine-tab:hover { padding: 2px 0 6px; }
+.machine-tab.active, .machine-tab.active:hover {
+  text-decoration: none;
+  box-shadow: 0 1px 0 #625d50;
+}
+#guide:has(+ #actions-panel:not([hidden])) {
+  border-bottom: 1px solid #d0c8b5; padding-bottom: 12px;
+}
+.map-wrap { outline: 1px solid #c8c0ac; outline-offset: -1px; }
+.footer { border-top: 1px solid #d8d1c0; padding-top: 8px; }
+@media (max-width: 980px) {
+  .topbar { padding-bottom: 8px; }
+  .app { gap: 14px; }
+  .side { border-top: 1px solid #d8d1c0; padding-top: 14px; }
+}
