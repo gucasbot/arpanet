@@ -23,7 +23,10 @@ node verify.mjs
 Runs headless Chromium end-to-end: boots all 10 IMPs, verifies routing convergence and idle CPU, boots BBN-TENEX, MIT-AI, and SU-AI on OPFS, telnets from MIT-AI to SU-AI across 6 IMPs, and captures screenshots + GIF/MP4.
 
 ## Attribution
-- **Arpanet Zoo** by Angelo Papenhoff (`@akero_p`) and Oscar Vermeulen ([obsolescence.dev](https://obsolescence.dev/arpanet-zoo.html)) — 1973 network topology, IMP patches, and host configurations.
-- **Open SIMH** (Honeywell 316 IMP simulator) and **ka10-simh** (Richard Cornwell / Angelo Papenhoff PDP-10 KA10 simulator), compiled to WebAssembly with Emscripten.
+
+[Arpanet Zoo](https://github.com/aap/arpanet-zoo) by [aap](https://github.com/aap) and [Oscar Vermeulen](https://obsolescence.dev) · [SIMH](https://github.com/open-simh/simh) · [ka10-simh](https://github.com/aap/ka10-simh)
+
+- **Arpanet Zoo:** 1973 network topology, IMP patches, and host configurations.
+- **SIMH:** Honeywell 316 IMP simulator. **ka10-simh:** Richard Cornwell / Angelo Papenhoff PDP-10 KA10 simulator. Both compiled to WebAssembly with Emscripten.
 - **Vintage systems:** BBN IMP 3050 (1973), MIT-AI ITS 1652, Stanford SU-AI WAITS 6.17/K (SAILDART archive), BBN-TENEX 1.34.0.
 - **Terminal:** xterm.js 5.5.0 + xterm-addon-fit, **COOP/COEP fallback:** coi-serviceworker.

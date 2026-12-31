@@ -105,7 +105,15 @@ function parseImpStatus(text) {
 }
 
 function updateNetBanner() {
-  $("net-pill").hidden = true;
+  if (!hasSAB) return;
+  let up = 0;
+  for (const s of impState.values()) if (s.started) up++;
+  const routing = impState.get(6)?.rut || {};
+  const ready = up === ACTIVE_IMPS.length && routing[11] !== undefined && routing[49] !== undefined;
+  const status = up === ACTIVE_IMPS.length ? up + " routers online" : up + " / " + ACTIVE_IMPS.length + " routers online";
+  $("net-pill").hidden = false;
+  netDot.className = "dot" + (ready ? " ok" : "");
+  if (netStatus.textContent !== status) netStatus.textContent = status;
 }
 
 if (hasSAB) {
@@ -137,9 +145,9 @@ if (hasSAB) {
 // ---------------------------------------------------------------- Machine descriptions and actions
 const SHORT_NAMES = { "mit-ai": "MIT", "su-ai": "Stanford", "bbn-tenex": "BBN" };
 const ABOUT = {
-  "mit-ai": "ITS",
-  "su-ai": "WAITS",
-  "bbn-tenex": "TENEX",
+  "mit-ai": "MIT AI Lab · ITS",
+  "su-ai": "Stanford AI Lab · WAITS",
+  "bbn-tenex": "ARPANET contractor · TENEX",
 };
 
 // Route paths (IMP numbers) for highlighting
@@ -290,8 +298,9 @@ function renderIntro() {
     const card = document.createElement("div");
     card.className = "intro-card";
     card.innerHTML =
-      "<h3>" + SHORT_NAMES[host.id] + "</h3>" +
-      '<div class="place">' + ABOUT[host.id] + " · " + host.downloadMB + " MB</div>";
+      "<h3>" + host.name + "</h3>" +
+      "<p>" + ABOUT[host.id] + "</p>" +
+      '<div class="place">' + host.downloadMB + " MB</div>";
     const btn = document.createElement("button");
     btn.className = host.id === "mit-ai" ? "btn-primary" : "btn-secondary";
     btn.dataset.quickBoot = host.id;
@@ -989,11 +998,14 @@ async function runAction(hostId, actionId) {
 let hostHitBoxes = [];
 
 function getNodeXY(key, W, H) {
-  const padX = 34, padY = 26;
+  const padX = W < 360 ? 25 : 32, padY = 24;
   const minX = 2.4, maxX = 54.3, minY = 7.7, maxY = 35.3;
+  // Use some of the spare height for readable labels without stretching the drawing on tall screens.
+  const drawH = Math.min(H, Math.max(W * 0.94, Math.min(H, 240)));
+  const offsetY = Math.max(0, (H - drawH) / 2);
   const proj = (pos) => [
     padX + ((pos[0] - minX) / (maxX - minX)) * (W - padX * 2),
-    padY + ((pos[1] - minY) / (maxY - minY)) * (H - padY * 2),
+    offsetY + padY + ((pos[1] - minY) / (maxY - minY)) * (drawH - padY * 2),
   ];
   if (typeof key === "number") {
     const imp = impByNum.get(key);
@@ -1003,9 +1015,10 @@ function getNodeXY(key, W, H) {
     const hid = key.slice(5);
     const h = HOSTS.find(x => x.id === hid);
     const [ix, iy] = getNodeXY(h.imp, W, H);
-    if (hid === "mit-ai") return [ix, iy + 24];
-    if (hid === "su-ai") return [ix + 50, iy + 8];
-    if (hid === "bbn-tenex") return [ix - 56, iy + 22];
+    const scale = Math.max(1, Math.min(1.45, W / 460));
+    if (hid === "mit-ai") return [ix - 24 * scale, iy + 38 * scale];
+    if (hid === "su-ai") return [ix + 35 * scale, iy + 32 * scale];
+    if (hid === "bbn-tenex") return [ix - 48 * scale, iy + 3 * scale];
     return [ix, iy + 24];
   }
   return [W / 2, H / 2];
@@ -1055,6 +1068,112 @@ function activeRouteEdges() {
   return set;
 }
 
+const MAP_COLORS = {
+  paper: { bg: "#fcfaf3", ink: "#292923", muted: "#777365", hist: "#c1bbaa", histText: "#8a8474", host: "#245b78", route: "#b65b25", packet: "#245b78" },
+  blue: { bg: "#f4f7f6", ink: "#17364b", muted: "#627b87", hist: "#bac9cd", histText: "#738a93", host: "#9b4e25", route: "#b45425", packet: "#176b86" },
+};
+const variant = new URLSearchParams(location.search).get("variant") === "blue" ? "blue" : "paper";
+document.documentElement.dataset.variant = variant;
+
+let mapLabelCache = null;
+
+function getMapLabels(ctx, W, H) {
+  const family = variant === "blue" ? '"IBM Plex Mono"' : '"Courier Prime"';
+  const fontReady = document.fonts ? document.fonts.status : "";
+  const key = W + "x" + H + family + fontReady;
+  if (mapLabelCache?.key === key) return mapLabelCache.labels;
+
+  const nodes = mapData.imps.map(imp => {
+    const [x, y] = getNodeXY(imp.number, W, H);
+    return { x, y, r: ACTIVE_IMP_SET.has(imp.number) ? 5.5 : 3, id: imp.number };
+  });
+  for (const h of HOSTS) {
+    const [x, y] = getNodeXY("host:" + h.id, W, H);
+    nodes.push({ x, y, r: 6, id: "host:" + h.id });
+  }
+  const edges = [...mapData.lines.map(([a, b]) => [a, b]), ...HOSTS.map(h => [h.imp, "host:" + h.id])];
+  const segments = edges.map(([a, b]) => {
+    const [x1, y1] = getNodeXY(a, W, H), [x2, y2] = getNodeXY(b, W, H);
+    const active = typeof a === "string" || typeof b === "string" ||
+      ACTIVE_LINES.some(([u, v]) => (u === a && v === b) || (u === b && v === a));
+    return { x1, y1, x2, y2, weight: active ? 1 : 0.3 };
+  });
+
+  const items = [];
+  for (const h of HOSTS) {
+    items.push({ id: "host:" + h.id, host: h.id, text: h.name, kind: "host" });
+  }
+  // Crowded sites get their labels first.
+  const order = [6, 49, 5, 31, 11, 16, 2, 34, 4, 12];
+  for (const n of order) {
+    const imp = ACTIVE_IMPS.find(i => i.number === n);
+    items.push({ id: n, text: imp.site, kind: "live" });
+  }
+  for (const imp of mapData.imps) {
+    if (!ACTIVE_IMP_SET.has(imp.number)) items.push({ id: imp.number, text: imp.site, kind: "hist" });
+  }
+
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+    Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const labels = [];
+  for (const item of items) {
+    const [x, y] = getNodeXY(item.id, W, H);
+    const large = W >= 600;
+    const size = item.kind === "hist" ? (large ? 10.5 : 9) : (large ? 13 : 11);
+    const font = (item.kind === "hist" ? "400 " : "700 ") + size + "px " + family + ", monospace";
+    ctx.font = font;
+    const w = ctx.measureText(item.text).width + 4;
+    const h = size + 3;
+    const gap = item.kind === "hist" ? 5 : 9;
+    const candidates = [];
+    const rings = item.kind === "hist" ? [0, 8, 17] : [0, 9, 19, 32, 46];
+    for (const extra of rings) {
+      const d = gap + extra;
+      const positions = [
+        [x - w / 2, y - d - h], [x - w / 2, y + d],
+        [x + d, y - h / 2], [x - d - w, y - h / 2],
+        [x + d * .65, y - d * .65 - h], [x - d * .65 - w, y - d * .65 - h],
+        [x + d * .65, y + d * .65], [x - d * .65 - w, y + d * .65],
+      ];
+      positions.forEach(([cx, cy], i) => candidates.push({ x: cx, y: cy, w, h, extra, i }));
+    }
+    let best = null;
+    for (const c of candidates) {
+      let score = c.extra * 1.8 + c.i * .25;
+      let collision = false;
+      if (c.x < 3 || c.y < 3 || c.x + c.w > W - 3 || c.y + c.h > H - 3) {
+        collision = true;
+        score += 1000 + Math.max(0, 3 - c.x) * 30 + Math.max(0, 3 - c.y) * 30 +
+          Math.max(0, c.x + c.w - W + 3) * 30 + Math.max(0, c.y + c.h - H + 3) * 30;
+      }
+      for (const l of labels) {
+        const area = overlap(c, { x: l.x - 1, y: l.y - 1, w: l.w + 2, h: l.h + 2 });
+        if (area > 0) { collision = true; score += 300 + area * 12; }
+      }
+      for (const n of nodes) {
+        const area = overlap(c, { x: n.x - n.r - 1, y: n.y - n.r - 1, w: n.r * 2 + 2, h: n.r * 2 + 2 });
+        if (area > 0) { collision = true; score += (n.id === item.id ? 100 : 180) + area * 10; }
+      }
+      for (const e of segments) {
+        const len = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+        const steps = Math.max(1, Math.ceil(len / 3));
+        let hits = 0;
+        for (let j = 0; j <= steps; j++) {
+          const px = e.x1 + (e.x2 - e.x1) * j / steps;
+          const py = e.y1 + (e.y2 - e.y1) * j / steps;
+          if (px >= c.x && px <= c.x + c.w && py >= c.y && py <= c.y + c.h) hits++;
+        }
+        score += hits * 3 * e.weight;
+      }
+      if (!best || score < best.score) best = { ...c, score, collision };
+    }
+    if (item.kind === "hist" && (W < 340 || best.collision || best.score > 65)) continue;
+    labels.push({ ...item, ...best, font, nx: x, ny: y });
+  }
+  mapLabelCache = { key, labels };
+  return labels;
+}
+
 function drawMap(now) {
   const rect = mapWrap.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -1065,64 +1184,50 @@ function drawMap(now) {
     mapCanvas.height = Math.floor(H * dpr);
   }
   const ctx = mapCanvas.getContext("2d");
+  const C = MAP_COLORS[variant];
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
   pollPacketsFromSAB(now);
   const routeEdges = activeRouteEdges();
 
+  const line = (a, b) => {
+    const [x1, y1] = getNodeXY(a, W, H), [x2, y2] = getNodeXY(b, W, H);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  };
   ctx.lineWidth = 1;
-  ctx.strokeStyle = "#e5e7eb";
+  ctx.strokeStyle = C.hist;
   for (const [a, b] of mapData.lines) {
-    if (ACTIVE_IMP_SET.has(a) && ACTIVE_IMP_SET.has(b)) continue;
-    const [x1, y1] = getNodeXY(a, W, H);
-    const [x2, y2] = getNodeXY(b, W, H);
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    if (ACTIVE_LINES.some(([u, v]) => (u === a && v === b) || (u === b && v === a))) continue;
+    line(a, b);
   }
 
   for (const [a, b] of ACTIVE_LINES) {
-    const [x1, y1] = getNodeXY(a, W, H);
-    const [x2, y2] = getNodeXY(b, W, H);
     const routed = (impState.get(a)?.rut?.[b] !== undefined) && (impState.get(b)?.rut?.[a] !== undefined);
     const onRoute = routeEdges.has(Math.min(a, b) + "-" + Math.max(a, b));
-    ctx.lineWidth = onRoute ? 4 : routed ? 2 : 1.4;
-    ctx.strokeStyle = onRoute ? "#f59e0b" : routed ? "#111827" : "#9ca3af";
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-  }
-
-  for (const h of HOSTS) {
-    const [x1, y1] = getNodeXY(h.imp, W, H);
-    const [x2, y2] = getNodeXY("host:" + h.id, W, H);
-    const st = hostState.get(h.id);
-    ctx.lineWidth = st.phase === "online" ? 1.8 : 1;
-    ctx.strokeStyle = st.phase === "online" ? "#0958d9" : "#d1d5db";
-    ctx.setLineDash(st.phase === "online" ? [] : [3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    ctx.lineWidth = onRoute ? 3.5 : 1.5;
+    ctx.strokeStyle = onRoute ? C.route : routed ? C.ink : C.muted;
+    ctx.setLineDash(routed || onRoute ? [] : [4, 3]);
+    line(a, b);
     ctx.setLineDash([]);
   }
 
-  ctx.font = "9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
-  ctx.textAlign = "center";
+  for (const h of HOSTS) {
+    const st = hostState.get(h.id);
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = st.phase === "online" ? C.host : C.muted;
+    ctx.setLineDash(st.phase === "online" ? [] : [3, 3]);
+    line(h.imp, "host:" + h.id);
+    ctx.setLineDash([]);
+  }
+
   for (const imp of mapData.imps) {
     if (ACTIVE_IMP_SET.has(imp.number)) continue;
     const [x, y] = getNodeXY(imp.number, W, H);
-    ctx.fillStyle = "#d1d5db";
-    ctx.beginPath();
-    ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-    if (W >= 640) {
-      ctx.fillStyle = "#9ca3af";
-      ctx.fillText(imp.site, x, y - 5);
-    }
+    ctx.fillStyle = C.bg;
+    ctx.strokeStyle = C.hist;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(x, y, 2.7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
 
   for (let i = animPackets.length - 1; i >= 0; i--) {
@@ -1132,33 +1237,24 @@ function drawMap(now) {
     if (u >= 1) { animPackets.splice(i, 1); continue; }
     const [x1, y1] = getNodeXY(p.from, W, H);
     const [x2, y2] = getNodeXY(p.to, W, H);
-    ctx.fillStyle = p.isHost ? "#10b981" : "#0958d9";
+    ctx.fillStyle = C.packet;
     ctx.beginPath();
     ctx.arc(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u, 3, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
-  ctx.textAlign = "center";
   for (const imp of ACTIVE_IMPS) {
     const [x, y] = getNodeXY(imp.number, W, H);
     const st = impState.get(imp.number);
     const nRoutes = st ? Object.keys(st.rut).length : 0;
-    ctx.fillStyle = nRoutes > 1 ? "#111827" : "#6b7280";
-    ctx.beginPath();
-    ctx.arc(x, y, 4, 0, Math.PI * 2);
-    ctx.fill();
-    if (HOSTS.some(h => h.imp === imp.number)) continue;
-    ctx.fillStyle = "#111827";
-    let lx = x, ly = y - 9;
-    if (imp.number === 49) ly = y + 16;
-    else if (imp.number === 2) { lx = x - 18; ly = y + 4; }
-    else if (imp.number === 11) { lx = x - 30; ly = y + 4; }
-    else if (imp.number === 16) { lx = x - 22; ly = y - 8; }
-    else if (imp.number === 4) { lx = x - 6; ly = y - 10; }
-    else if (imp.number === 12) { lx = x + 8; ly = y - 10; }
-    else if (imp.number === 34) { ly = y - 10; }
-    ctx.fillText(imp.site || impByNum.get(imp.number)?.site || ("IMP " + imp.number), lx, ly);
+    ctx.fillStyle = nRoutes > 1 ? C.ink : C.bg;
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 4.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (nRoutes > 1) {
+      ctx.fillStyle = C.bg;
+      ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill();
+    }
   }
 
   hostHitBoxes = [];
@@ -1168,17 +1264,45 @@ function drawMap(now) {
     const isSel = selectedHostId === h.id;
     const isOnline = st.phase === "online";
     hostHitBoxes.push({ id: h.id, x: hx - 10, y: hy - 10, w: 20, h: 20 });
-    ctx.fillStyle = isSel ? "#111827" : (isOnline ? "#10b981" : "#ffffff");
-    ctx.strokeStyle = isSel ? "#111827" : (isOnline ? "#10b981" : "#9ca3af");
+    ctx.fillStyle = isSel || isOnline ? C.host : C.bg;
+    ctx.strokeStyle = C.host;
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.rect(hx - 5, hy - 5, 10, 10);
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillRect(hx - 5, hy - 5, 10, 10);
+    ctx.strokeRect(hx - 5, hy - 5, 10, 10);
+    if (isSel) ctx.strokeRect(hx - 8, hy - 8, 16, 16);
+  }
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const l of getMapLabels(ctx, W, H)) {
+    const color = l.kind === "host" ? C.host : l.kind === "hist" ? C.histText : C.ink;
+    const cx = l.x + l.w / 2, cy = l.y + l.h / 2;
+    if (l.extra >= 19) {
+      const tx = Math.max(l.x, Math.min(l.nx, l.x + l.w));
+      const ty = Math.max(l.y, Math.min(l.ny, l.y + l.h));
+      ctx.strokeStyle = l.kind === "hist" ? C.hist : color;
+      ctx.lineWidth = .8;
+      ctx.beginPath(); ctx.moveTo(l.nx, l.ny); ctx.lineTo(tx, ty); ctx.stroke();
+    }
+    ctx.font = l.font;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = C.bg;
+    ctx.strokeText(l.text, cx, cy);
+    ctx.fillStyle = color;
+    ctx.fillText(l.text, cx, cy);
+    if (l.host) hostHitBoxes.push({ id: l.host, x: l.x, y: l.y, w: l.w, h: l.h });
   }
   ctx.textBaseline = "alphabetic";
-
   requestAnimationFrame(drawMap);
+}
+
+if (document.fonts) {
+  Promise.all([
+    document.fonts.load('700 11px "Courier Prime"'),
+    document.fonts.load('400 11px "Courier Prime"'),
+    document.fonts.load('700 11px "IBM Plex Mono"'),
+  ]).then(() => { mapLabelCache = null; }).catch(() => {});
 }
 
 mapCanvas.addEventListener("click", (ev) => {
