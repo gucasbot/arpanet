@@ -727,6 +727,11 @@ function terminalData(st, data) {
     st.manualAt = performance.now();
     st.manualCommand = { line: line.trim(), os: effectiveOS(st), mark: mark(st) };
   }
+  if (st.host.id === "mit-ai" && st.consoleFilter) {
+    const typed = (st.inputLine || []).join("") + data;
+    const first = typed.split(/[\r\n]/)[0];
+    st.consoleFilter.setEcho(first, !/[\r\n]/.test(data));
+  }
   // Paste may contain newlines and several characters.
   const normalized = data.replace(/\r\n|\n/g, "\r");
   let pending = "";
@@ -947,6 +952,8 @@ async function waitOnline(hostId, timeout = 180000) {
 }
 
 async function typeSlowly(st, str) {
+  st.consoleFilter ||= createConsoleFilter(st.host.id);
+  st.consoleFilter.setEcho(str);
   for (const ch of str) {
     hostInput(st, ch);
     await sleep(ch === "\r" ? 120 : 45);
