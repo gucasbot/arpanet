@@ -147,7 +147,7 @@ const SHORT_NAMES = { "mit-ai": "MIT", "su-ai": "Stanford", "bbn-tenex": "BBN" }
 const ABOUT = {
   "mit-ai": "MIT AI Lab · ITS",
   "su-ai": "Stanford AI Lab · WAITS",
-  "bbn-tenex": "Cambridge research lab · TENEX",
+  "bbn-tenex": "Bolt Beranek and Newman · TENEX",
 };
 
 // Route paths (IMP numbers) for highlighting
@@ -1068,7 +1068,7 @@ function activeRouteEdges() {
   return set;
 }
 
-const MAP_COLOR = { bg: "#fcfaf3", ink: "#292923", muted: "#777365", hist: "#bdb6a3", histText: "#777164", host: "#245b78", route: "#b65b25", packet: "#245b78" };
+const MAP_COLOR = { bg: "#f2eee2", ink: "#292923", muted: "#777365", hist: "#bdb6a3", histText: "#777164", host: "#245b78", route: "#b65b25", packet: "#245b78" };
 
 let mapLabelCache = null;
 
