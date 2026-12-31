@@ -6,8 +6,7 @@ import { buildHostScript } from "./topology.js";
 // WAITS 6.17 rejects calendar-clock years after 1979. Its internal dates
 // extend further, so decode the emulator's eight-bit year field instead.
 function patchWaitsClock(bytes) {
-  const lines = new TextDecoder().decode(bytes).split("
-");
+  const lines = new TextDecoder().decode(bytes).split(String.fromCharCode(10));
   const start = 24759;
   const expected = [
     "135100152744", "303100000007", "263140000000", "221100000012",
@@ -18,8 +17,7 @@ function patchWaitsClock(bytes) {
   const nop = "255000000000"; // JFCL with no conditions
   for (const i of [24760, 24761, 24764, 24765]) lines[i] = nop;
   lines[24762] = "221100000020"; // IMULI TAC1,16
-  return new TextEncoder().encode(lines.join("
-"));
+  return new TextEncoder().encode(lines.join(String.fromCharCode(10)));
 }
 
 self.onmessage = async (ev) => {
