@@ -224,17 +224,17 @@ function updateDiskDate(hostId, name, d) {
     if (d.read(b, at, b.length) !== b.length) return;
     const v = new DataView(b.buffer);
     let marker = 0n;
-    for (const c of "M.F.D. ") marker = (marker << 6n) | BigInt(c.charCodeAt(0) - 32);
+    for (const c of "M.F.D.") marker = (marker << 6n) | BigInt(c.charCodeAt(0) - 32);
     const old = Number(v.getBigUint64(16, true));
     if (v.getBigUint64(40, true) === marker && old >= 1965 && old <= 2027) {
       v.setBigUint64(16, BigInt(year), true);
       d.write(b.subarray(16, 24), at + 16, 8);
     }
   }
-  if (hostId === "bbn-tenex" && name === "pack4.3330" && year >= 1975 && year <= 2575) {
+  if (hostId === "bbn-tenex" && name === "pack4.3330" && year >= 1975 && year <= 2216) {
     const original = [0x29,0x6a,0x80,0x00,0x00,0x2e,0xc5,0x00,0x00];
-    const limit = Math.floor((Date.UTC(2576, 0, 1) - Date.UTC(1858, 10, 17)) / 86400000);
-    const word = limit * 262144;
+    // Largest positive date: the left half must not set the PDP-10 sign bit.
+    const word = 0o377777 * 262144;
     const max = new Uint8Array([
       original[0], original[1], original[2], original[3],
       (word & 15),
