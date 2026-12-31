@@ -238,3 +238,24 @@ return (t_offset)(ftell (st));
 }
 #endif"""
 )
+
+patch_file(
+    "/workspace/arpanet-research/ka-wasm/PDP10/ka10_pclk.c",
+    "ARPANET_WEB_CURRENT_DATE",
+    "    datai_word = ( 0x74A<<16 | 25<<11 | hour<<6 | minute ) + 05004;",
+    """    /* ARPANET_WEB_CURRENT_DATE: the WAITS boot image is patched to read
+       the year field as eight binary bits containing year - 1900. */
+    {
+        int year = dt->tm_year;
+        uint64 encoded_year, month = dt->tm_mon, day = dt->tm_mday - 1;
+        if (year >= 68 && year <= 151) {
+            encoded_year = year;
+        } else {
+            /* Beyond the 15-bit WAITS file date. */
+            encoded_year = 74; month = 6; day = 25;
+        }
+        datai_word = (((encoded_year << 4) | (month + 4)) << 16 | day << 11 | hour << 6 | minute) + 05004;
+        /* Years 1968-1979 retain the same units digit only after decoding;
+           both are decoded as binary by the patched monitor. */
+    }"""
+)

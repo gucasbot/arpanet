@@ -3,6 +3,25 @@ import { createArpaNet, createArpaConsole } from "./wasm/sab_runtime.js";
 import { createDiskRuntime } from "./wasm/disk_runtime.js";
 import { buildHostScript } from "./topology.js";
 
+// WAITS 6.17 rejects calendar-clock years after 1979. Its internal dates
+// extend further, so decode the emulator's eight-bit year field instead.
+function patchWaitsClock(bytes) {
+  const lines = new TextDecoder().decode(bytes).split("
+");
+  const start = 24759;
+  const expected = [
+    "135100152744", "303100000007", "263140000000", "221100000012",
+    "135200152623", "303200000011", "263140000000", "270200000002",
+    "307200000103", "263140000000", "275200000100", "221200000564",
+  ];
+  if (!expected.every((v, i) => lines[start + i] === v)) return bytes;
+  const nop = "255000000000"; // JFCL with no conditions
+  for (const i of [24760, 24761, 24764, 24765]) lines[i] = nop;
+  lines[24762] = "221100000020"; // IMULI TAC1,16
+  return new TextEncoder().encode(lines.join("
+"));
+}
+
 self.onmessage = async (ev) => {
   const msg = ev.data;
   if (msg.type !== "start") return;
@@ -69,6 +88,9 @@ self.onmessage = async (ev) => {
     });
 
     for (const bf of bootData) {
+      if (host.id === "su-ai" && bf.name === "SYSTEM.DMP.K17") {
+        bf.bytes = patchWaitsClock(bf.bytes);
+      }
       Module.FS.writeFile("/" + bf.name, bf.bytes);
     }
     Module.FS.writeFile("/run.do", buildHostScript(host));

@@ -218,7 +218,7 @@ async function loadOneDisk(hostId, name, url, expectedRawSize, onProgress) {
 // dates through 2576, but rejects calendar-clock dates after 1989.
 function updateDiskDate(hostId, name, d) {
   const year = new Date().getFullYear();
-  if (hostId === "mit-ai" && name === "rp03.0" && year >= 1965 && year <= 2027) {
+  if (hostId === "mit-ai" && year >= 1965 && year <= 2027) {
     const at = 2499 * 8192;
     const b = new Uint8Array(64);
     if (d.read(b, at, b.length) !== b.length) return;

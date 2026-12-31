@@ -3,6 +3,7 @@ set -euo pipefail
 source /workspace/arpanet-research/emsdk/emsdk_env.sh >/dev/null 2>&1
 OUT=/workspace/lucasbot-repos/arpanet/wasm
 python3 "$OUT/apply_patches.py"
+if [ "$ONLY_PDP10" != "1" ]; then
 echo "=== Building h316.wasm ==="
 cd /workspace/arpanet-research/os-wasm
 H316_SRCS=$(ls ./H316/h316_*.c | grep -v h316_udp.c | tr '\n' ' ')
@@ -16,6 +17,7 @@ emcc -std=gnu99 -O3 -DNDEBUG=1 -D_GNU_SOURCE -DHAVE_UTIME -Wno-incompatible-poin
   -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=2MB \
   -sEXPORTED_RUNTIME_METHODS='["FS","callMain"]' \
   -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sENVIRONMENT=web,worker,node
+fi
 echo "=== Building pdp10-ka.wasm ==="
 cd /workspace/arpanet-research/ka-wasm
 KA_SRCS=$(python3 -c 'import re; s="".join(open("makefile").readlines()[1553:1568]); print(" ".join(re.sub(r"\$\{(?:KA10D|PDP10D)\}", "PDP10", m) for m in re.findall(r"[^\s\\]+\.c", s)))')
