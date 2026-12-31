@@ -22,7 +22,11 @@
         <span class="dot" id="net-dot"></span>
         <span id="net-status"></span>
       </div>
-      <button type="button" id="guide-toggle" aria-expanded="false" aria-controls="guide">What can I do?</button>
+      <button type="button" id="guide-toggle" aria-expanded="false" aria-controls="guide">Goal 1 of 5: Boot MIT and log in</button>
+        <section id="guide" aria-label="Goals" hidden>
+          <ol id="guide-steps"></ol>
+          <div id="guide-extra"></div>
+        </section>
       </div>
     </header>
 
@@ -30,7 +34,6 @@
     <div class="mobile-note" id="mobile-note" hidden></div>
 
     <main class="workspace">
-      <p class="landing-intro" id="landing-intro">The map’s 10 routers run 1973 ARPANET software; boot a PDP-10 to download its disk and open its terminal.</p>
       <section class="terminal-card" id="terminal-card">
         <div class="term-header">
           <div class="machine-tabs" id="term-tabs" role="tablist"></div>
@@ -38,6 +41,7 @@
 
         <div class="term-body">
           <div class="term-empty" id="term-empty">
+          <p class="landing-intro" id="landing-intro">The map’s 10 routers run 1973 ARPANET software; boot a PDP-10 to download its disk and open its terminal.</p>
             <div class="intro">
               <div class="intro-cards" id="intro-cards"></div>
             </div>
@@ -54,10 +58,6 @@
       </section>
 
       <aside class="side">
-        <section id="guide" aria-label="What can I do?" hidden>
-          <ol id="guide-steps"></ol>
-          <div id="guide-extra"></div>
-        </section>
         <section class="panel actions-panel" id="actions-panel">
           <div class="actions" id="actions"></div>
         </section>

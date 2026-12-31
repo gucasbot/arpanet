@@ -190,6 +190,54 @@ try {
   report.timings.mapReadyMs = Math.round(performance.now() - tNav);
   console.log("Map ready in", report.timings.mapReadyMs, "ms, crossOriginIsolated =", coi);
 
+  // UI regression checks for the compact machine list, stable layout and goal tracker.
+  async function checkInterface(stage) {
+    for (const [width, height] of [[1280, 800], [1024, 820], [390, 844]]) {
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+      await sleep(250);
+      const result = await page.eval(`(() => {
+        const toggle = document.querySelector("#guide-toggle");
+        const menu = document.querySelector("#guide");
+        const rows = [...document.querySelectorAll("#intro-cards > .intro-card")];
+        const visible = el => !!el && !el.hidden && getComputedStyle(el).display !== "none";
+        const errors = [];
+        if (!visible(toggle) || !toggle.textContent.includes("of 5") || !toggle.querySelector(".goal-chevron"))
+          errors.push("Goal tracker is missing");
+        if (/What can I do[?]/i.test(document.documentElement.outerHTML)) errors.push("Old guide text remains");
+        if (document.querySelector("#tab-hint")) errors.push("Duplicate tab hint remains");
+        if (!document.body.classList.contains("has-session")) {
+          rows.forEach((row, i) => {
+            const c = getComputedStyle(row);
+            if (c.borderBottomStyle !== "none" || (i === 0 ? c.borderTopStyle !== "none" : c.borderTopStyle === "none"))
+              errors.push("Unexpected machine list divider on row " + (i + 1));
+          });
+        }
+        toggle.click();
+        if (!visible(menu) || menu.querySelectorAll("[data-guide]").length !== 5)
+          errors.push("Goal tracker did not expand to five goals");
+        const r = menu.getBoundingClientRect();
+        if (r.left < 0 || r.right > innerWidth + 1) errors.push("Goal menu exceeds viewport");
+        toggle.click();
+        if (visible(menu)) errors.push("Goal menu did not close");
+        if (document.documentElement.scrollWidth > innerWidth + 1) errors.push("Horizontal overflow");
+        const map = document.querySelector(".map-card").getBoundingClientRect();
+        if (map.width <= 0 || map.height <= 0) errors.push("Map is not visible");
+        return { errors, map: [map.x, map.y, map.width, map.height].map(Math.round) };
+      })`);
+      if (result.errors.length) throw new Error(stage + " at " + width + "px: " + result.errors.join("; "));
+      if (width >= 981) {
+        const key = "layout-" + width;
+        if (!report[key]) report[key] = result.map;
+        else if (result.map.some((v, i) => Math.abs(v - report[key][i]) > 2))
+          throw new Error(stage + " at " + width + "px: map moved from " + report[key] + " to " + result.map);
+      }
+    }
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(250);
+    console.log("Interface checks passed:", stage);
+  }
+  await checkInterface("landing");
+
   // 2. Wait for all 10 IMPs to start AND routing to converge (IMP 6 -> IMP 11 and IMP 6 -> IMP 49)
   const tImp0 = performance.now();
   let converged = false;
@@ -250,6 +298,12 @@ try {
   console.log("BBN-TENEX tail:", JSON.stringify(state.hosts["bbn-tenex"].textTail.slice(-260)));
   await page.screenshot(path.join(OUT_DIR, "02-bbn-tenex-1280x800.png"), true);
   fs.copyFileSync(path.join(OUT_DIR, "02-bbn-tenex-1280x800.png"), path.join(LAUNCH_DIR, "02-bbn-tenex-1280x800.png"));
+
+  await checkInterface("BBN session");
+  const bbnGhost = await page.eval("window.__arpanet.getGhost()");
+  state = await page.eval("window.__arpanet.getState()");
+  if (state.hosts["bbn-tenex"].loggedIn && bbnGhost.prompt?.cmd !== "TELNET MIT-AI")
+    throw new Error("Unexpected BBN terminal suggestion: " + JSON.stringify(bbnGhost));
 
   // 5. Boot MIT-AI (ITS) and SU-AI (WAITS) in parallel!
   console.log("Booting MIT-AI (ITS) and SU-AI (WAITS)...");

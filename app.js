@@ -249,25 +249,6 @@ function hostBadge(st) {
   return { text: "error", cls: "" };
 }
 
-function tabHint(id) {
-  const st = hostState.get(id);
-  if (st.remote === "su-ai") return st.remoteLoggedIn ?
-    "Type SYSTAT or WHO on Stanford; click Disconnect " + SHORT_NAMES[id] + " from Stanford to return." :
-    "Click Log in to Stanford to log in as a guest.";
-  if (st.remote === "mit-ai") return st.remoteLoggedIn ?
-    "Type :WHO on MIT; click Disconnect " + SHORT_NAMES[id] + " from MIT to return." :
-    "Click Log in to MIT to log in as a guest.";
-  if (st.remote === "bbn-tenex") return st.remoteLoggedIn ?
-    "Type SYSTAT on BBN; click Disconnect " + SHORT_NAMES[id] + " from BBN to return." :
-    "Click Log in to BBN to log in as a guest.";
-  if (st.loggedIn && id === "mit-ai") return "Type :WHO to list users, :LISTF . SPCWAR to list files, or :NCPTN 13 to connect to Stanford.";
-  if (st.loggedIn && id === "bbn-tenex") return "Type SYSTAT to list users, TELNET MIT-AI to connect to MIT, or TELNET SU-AI to connect to Stanford.";
-  if (st.phase === "idle" && selectedHostId !== id) {
-    return "Click the " + SHORT_NAMES[id] + " tab to boot " + st.host.name + " (" + (st.host.downloadMB < 10 ? st.host.downloadMB : Math.round(st.host.downloadMB)) + " MB).";
-  }
-  return TAB_HINTS[id];
-}
-
 function renderTabs() {
   const signature = JSON.stringify([selectedHostId, ...[...hostState.values()].map(s => [s.phase, s.remote, s.loggedIn, s.remoteLoggedIn])]);
   if (renderTabs.signature === signature && termTabs.children.length) return;
@@ -285,27 +266,8 @@ function renderTabs() {
     tab.setAttribute("aria-selected", String(selectedHostId === host.id));
     const name = st.remote ? SHORT_NAMES[host.id] + " → " + SHORT_NAMES[st.remote] : SHORT_NAMES[host.id];
     tab.innerHTML = '<span class="tab-dot ' + b.cls + '"></span><span>' + name + '</span>';
-    tab.title = SHORT_NAMES[host.id] + ": " + tabHint(host.id);
-    tab.setAttribute("aria-description", tab.title);
     tab.onclick = () => selectAndBootHost(host.id);
     termTabs.appendChild(tab);
-  }
-  let hint = document.getElementById("tab-hint");
-  if (!hint) {
-    hint = document.createElement("div");
-    hint.id = "tab-hint";
-    termTabs.parentElement.appendChild(hint);
-  }
-  const showHint = id => {
-    const text = tabHint(id);
-    hint.textContent = text ? SHORT_NAMES[id] + ": " + text : "";
-  };
-  showHint(selectedHostId);
-  for (const t of termTabs.children) {
-    t.onmouseenter = () => showHint(t.dataset.host);
-    t.onfocus = () => showHint(t.dataset.host);
-    t.onmouseleave = () => showHint(selectedHostId);
-    t.onblur = () => showHint(selectedHostId);
   }
 }
 
@@ -353,7 +315,7 @@ function operationText(op) {
 function resultText(op, before) {
   let st = hostState.get(op.terminal);
   if (!op.terminal) st = hostState.get(selectedHostId);
-  if (op.kind === "action" && op.act.from) st = hostState.get(op.act.from);
+  if (op.kind === "action" && op.act?.from) st = hostState.get(op.act.from);
   if (!st) return "Done.";
   if (op.act?.disconnect) return "Done. Disconnected; " + SHORT_NAMES[st.host.id] + " terminal is active.";
   const target = SHORT_NAMES[st.host.id] + (st.remote ? " → " + SHORT_NAMES[st.remote] : "");
@@ -412,43 +374,8 @@ function renderActions() {
 }
 
 function renderActionsContent() {
-  const st = selectedHostId ? hostState.get(selectedHostId) : null;
-  const panel = $("actions-panel");
-  if (guideIsOpen()) {
-    panel.hidden = true;
-    return;
-  }
-  const list = availableActions();
-  const op = currentOperation || lastOperation;
-  panel.hidden = (!st || (list.length === 0 && st.phase !== "error")) && !op;
-  const signature = JSON.stringify([selectedHostId, st?.phase, st?.remote, actionRunning, list.map(a => a.id), op, actionStatus]);
-  if (renderActionsContent.signature === signature) return;
-  renderActionsContent.signature = signature;
-  actionsEl.innerHTML = "";
-
-  if (currentOperation) {
-    const block = document.createElement("div");
-    block.className = "running-operation";
-    const label = document.createElement("div");
-    label.className = "running-label";
-    label.textContent = currentOperation.label;
-    block.append(label, operationLine(currentOperation));
-    actionsEl.appendChild(block);
-    return;
-  }
-
-  if (st?.phase === "error") {
-    const n = document.createElement("div");
-    n.className = "actions-note";
-    n.textContent = st.host.name + " failed to boot. Reload the page to retry.";
-    actionsEl.appendChild(n);
-  }
-  for (const act of list) actionsEl.appendChild(makeActionButton(st.host.id, act));
-  if (lastOperation) {
-    const line = operationLine(lastOperation);
-    line.textContent = lastOperation.label + " — " + operationText(lastOperation);
-    actionsEl.appendChild(line);
-  }
+  // The terminal presents the next action; additional actions are in the menu.
+  $("actions-panel").hidden = true;
 }
 
 function updateSessionChrome() {}
@@ -520,6 +447,7 @@ function effectiveOS(st) {
 // Track typed characters so an erase only rewrites the echo of the character removed.
 function hostInput(st, data) {
   if (data) st.clearedInput = false;
+  if (typeof data === "string" && /[\x03\x07\x1a\x1e]/.test(data)) st.inputLine = [];
   if (typeof data === "string") {
     for (const ch of data) {
       const os = effectiveOS(st);
@@ -808,6 +736,14 @@ function terminalData(st, data) {
     (st.actionInput ||= []).push(data);
     return;
   }
+  if (typeof interceptGhostInput === "function") {
+    if (data === "\t" && currentGhost && selectedHostId === st.host.id) {
+      fillGhost(st);
+      return;
+    }
+    if (interceptGhostInput(st, data)) return;
+    recordGhostInput(st, data);
+  }
   if (/[\r\n]/.test(data)) {
     const line = (st.inputLine || []).join("") + data.split(/[\r\n]/)[0];
     st.manualPending = mark(st);
@@ -894,7 +830,16 @@ function receiveOutput(st, text) {
   st.outputCount = (st.outputCount || 0) + text.length;
   st.lastOutputAt = performance.now();
   if (st.textBuf.length > 64000) st.textBuf = st.textBuf.slice(-48000);
+  const wasRemote = st.remote;
   trackSession(st, text);
+  if (st.remote && st.remote !== wasRemote) {
+    st.remoteHandshake = text;
+    st.remoteHandshakeAt = performance.now();
+    st.remoteHandshakeDone = false;
+  } else if (st.remote && !st.remoteHandshakeDone) {
+    st.remoteHandshake = ((st.remoteHandshake || "") + text).slice(-8000);
+  }
+  if (typeof trackGhostOutput === "function") trackGhostOutput(st, text);
   if (st.waitsLoginPending && st.remote === "su-ai" && /(?:^|[\r\n])\.$/.test(st.textBuf) && !actionRunning) {
     st.remoteLoggedIn = true;
     st.waitsLoginPending = false;
@@ -1120,7 +1065,7 @@ async function command(st, str, timeout = 15000, os = effectiveOS(st)) {
   await typeSlowly(st, str);
   const out = await waitCommand(st, m, os, timeout);
   st.completedCommands ||= [];
-  st.completedCommands.push({ os, command: str.trim() });
+  st.completedCommands.push({ os, command: str.trim(), automated: true });
   return out;
 }
 
@@ -1147,7 +1092,9 @@ async function prepareDestination(source, destId) {
     const dstAge = Date.now() - (dst.onlineAt || Date.now());
     const srcAge = Date.now() - (source.onlineAt || Date.now());
     const settled = dstAge >= (destId === "su-ai" ? 18000 : 8000) && srcAge >= 5000;
-    if (routed && settled && (attached || dst.reachable || dstAge >= (destId === "su-ai" ? 25000 : 12000))) break;
+    const sourceAttached = source.host.id !== "bbn-tenex" || (source.visited || []).length > 0 ||
+      impState.get(source.host.imp)?.hiReady?.[source.host.hostIdx + 1] || srcAge >= 20000;
+    if (routed && settled && sourceAttached && (attached || dst.reachable || dstAge >= (destId === "su-ai" ? 25000 : 12000))) break;
     await sleep(200);
   }
   setStatus("Opening Telnet connection from " + SHORT_NAMES[source.host.id] + " to " + SHORT_NAMES[destId] + "…");
@@ -1524,7 +1471,7 @@ const PRIMARY_LABELS = {
   6: ["above", 0], 31: ["above", 2], 5: ["above", 3],
   16: ["above", 0], 2: ["right", 0], 11: ["right", 0],
   49: ["left", 0],
-  "host:mit-ai": ["left", 0],
+  "host:mit-ai": ["left", -12],
   "host:su-ai": ["below", 0],
   "host:bbn-tenex": ["left", 0],
 };
@@ -1553,7 +1500,7 @@ function getMapLabels(ctx, W, H) {
 
   const items = [];
   for (const h of HOSTS) {
-    items.push({ id: "host:" + h.id, host: h.id, text: h.name, kind: "host" });
+    items.push({ id: "host:" + h.id, host: h.id, text: h.name + " · " + h.octal, kind: "host" });
   }
   // Crowded sites get their labels first.
   const order = [6, 49, 5, 31, 11, 16, 2, 34, 4, 12];
@@ -1590,7 +1537,8 @@ function getMapLabels(ctx, W, H) {
       positions.forEach(([cx, cy], i) => candidates.push({ x: cx, y: cy, w, h, extra, i }));
     }
     let best = null;
-    const fixed = PRIMARY_LABELS[item.id];
+    let fixed = PRIMARY_LABELS[item.id];
+    if (item.id === "host:mit-ai" && W < 440) fixed = ["above", -28];
     if (fixed && W >= 340) {
       const [dir, dx] = fixed;
       let cx, cy;
@@ -1844,6 +1792,12 @@ window.__arpanet = {
         completedCommands: s.completedCommands || [],
     }])),
   }),
+  getGhost: () => {
+    const el = document.getElementById("terminal-ghost");
+    return { guide: [...guideDone], prompt: currentGhost,
+      visible: !!el && !el.hidden, text: el && !el.hidden ? el.innerText : "",
+      rect: el && !el.hidden ? el.getBoundingClientRect().toJSON() : null };
+  },
   bootHost: (id) => selectAndBootHost(id),
   runAction: (id, action) => runAction(id, action),
   sendInput: (id, str) => {
@@ -1856,12 +1810,6 @@ window.__arpanet = {
 
 
 // ---------------------------------------------------------------- Guided tour
-const TAB_HINTS = {
-  "mit-ai": "Type :LOGIN GUEST, then :WHO to list users or :NCPTN 13 to connect to Stanford.",
-  "su-ai": "Click Connect from BBN to Stanford to log in remotely through BBN.",
-  "bbn-tenex": "Type LOGIN GUEST SECRET 1, then TELNET MIT-AI or TELNET SU-AI.",
-};
-
 async function localSession(id) {
   const st = hostState.get(id);
   selectAndBootHost(id);
@@ -1871,6 +1819,9 @@ async function localSession(id) {
   }
   await waitOnline(id);
   if (currentOperation) currentOperation.waitingHost = null;
+  if (!st.remote && st.telnetMode && st.phase === "online") {
+    await leaveTelnet(st);
+  }
   if (st.remote) {
     setStatus("Disconnecting " + SHORT_NAMES[id] + " from " + SHORT_NAMES[st.remote] + "…");
     await disconnectHost(st);
@@ -1915,6 +1866,15 @@ const GUIDE = [
 ];
 
 function observeGuide() {
+  observeGhostGuides();
+  const mit = hostState.get("mit-ai");
+  if (mit.loggedIn && quiet(mit, 450) &&
+      (/(?:^|[\r\n]) LOGIN[ ]+GUEST[^\r\n]*\r?\n/.test(mit.textBuf))) {
+    guideDone.add("login");
+  } else if (mit.loggedIn && !mit.ghostRecords?.length && quiet(mit, 900) &&
+             /LOGIN[ \t]+GUEST[ \t]+\d+/.test(mit.textBuf)) {
+    guideDone.add("login");
+  }
   for (const st of hostState.values()) {
     const m = st.manualCommand;
     if (m && mark(st) > m.mark && quiet(st, 900) && atPrompt(st)) {
@@ -1922,11 +1882,11 @@ function observeGuide() {
       st.completedCommands.push({ os: m.os, command: m.line });
       st.manualCommand = null;
     }
-    const mit = hostState.get("mit-ai");
-    if (mit.loggedIn) guideDone.add("login");
-    if (st.host.id === "mit-ai" && st.remote === "su-ai" && st.remoteLoggedIn && !actionRunning) guideDone.add("stanford");
-    if (st.host.id === "bbn-tenex" && st.remote === "mit-ai" && st.remoteLoggedIn && !actionRunning) guideDone.add("bbn");
     for (const c of st.completedCommands || []) {
+      if (c.observed) continue;
+      c.observed = true;
+      // Automated entries selected from the menu also complete their corresponding step.
+      if (!c.automated) continue;
       if (st.host.id === "mit-ai" && c.os === "mit-ai") {
         if (/^:WHO\b/i.test(c.command)) guideDone.add("who");
         if (/^:LISTF\b/i.test(c.command)) guideDone.add("files");
@@ -1968,17 +1928,17 @@ function renderGuide() {
   panel.hidden = !guideOpen;
   toggle.setAttribute("aria-expanded", String(guideOpen));
   const st = selectedHostId ? hostState.get(selectedHostId) : null;
-  const extras = availableActions().filter(act => !duplicateGuideAction(selectedHostId, act));
+  const extras = availableActions().filter(act => act.disconnect || !duplicateGuideAction(selectedHostId, act));
   const op = currentOperation || lastOperation;
-  const bootText = !currentOperation && st && (st.phase === "downloading" || st.phase === "booting") ?
-    "Waiting for " + SHORT_NAMES[st.host.id] + " to boot before showing its commands…" : "";
-  const sig = JSON.stringify([guideOpen, actionRunning, [...guideDone], selectedHostId, st?.phase, st?.remote,
+  const bootText = "";
+  updateGoalButton();
+  const sig = JSON.stringify([jumpedStep, guideOpen, actionRunning, [...guideDone], selectedHostId, st?.phase, st?.remote,
     extras.map(a => contextualActionLabel(selectedHostId, a)), op, liveOperationText(op), bootText]);
   if (renderGuide.sig === sig) return;
   renderGuide.sig = sig;
   const list = document.getElementById("guide-steps");
   list.innerHTML = "";
-  const next = GUIDE.find(step => !guideDone.has(step.id));
+  const next = selectedGuideStep();
   GUIDE.forEach((step, i) => {
     const li = document.createElement("li");
     const active = currentOperation?.guide === step.id;
@@ -1998,7 +1958,7 @@ function renderGuide() {
     label.className = "guide-label";
     label.textContent = step.label;
     body.appendChild(label);
-    if (active || latest) {
+    if (active || (latest && lastOperation?.state === "error")) {
       const detail = document.createElement("span");
       detail.className = "guide-detail";
       detail.setAttribute("role", "status");
@@ -2008,11 +1968,17 @@ function renderGuide() {
     b.append(num, body);
     if (!actionRunning) b.onclick = async event => {
       if (event.detail > 1 || actionRunning) return;
-      await withActions(step.run, {
+      guideOpen = false;
+      jumpedStep = step.id;
+      renderActions();
+      const ok = await withActions(step.run, {
         kind: "guide", guide: step.id, terminal: step.terminal, label: step.label,
-        initial: "Running; output will appear in the " + SHORT_NAMES[step.terminal] + " terminal…"
+        initial: "Starting…"
       });
+      if (ok) jumpedStep = null;
       renderGuide();
+      renderGhost();
+      focusTerminal();
     };
     li.appendChild(b);
     list.appendChild(li);
@@ -2046,6 +2012,49 @@ function renderGuide() {
   }
   extra.hidden = !extra.children.length;
 }
+function updateGoalButton() {
+  const toggle = document.getElementById("guide-toggle");
+  let step = selectedGuideStep();
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  if (!jumpedStep && st?.host.id === "bbn-tenex" && !guideDone.has("bbn") && step) {
+    step = GUIDE.find(s => s.id === "bbn");
+  }
+  let text;
+  if (!step) {
+    text = GUIDE.length + " of " + GUIDE.length + " ✓";
+  } else {
+    const names = {
+      login: "Log in to MIT",
+      who: "List MIT users",
+      stanford: "Connect to Stanford",
+      bbn: "Connect from BBN to MIT",
+      files: "List MIT Spacewar files"
+    };
+    let name = names[step.id];
+    if (step.id === "login" && hostState.get("mit-ai").phase !== "online") name = "Boot MIT and log in";
+    text = "Goal " + (GUIDE.indexOf(step) + 1) + " of " + GUIDE.length + ": " + name;
+  }
+  const sig = text + guideOpen;
+  if (toggle.dataset.sig === sig) return;
+  toggle.dataset.sig = sig;
+  toggle.innerHTML = '<span></span><span class="goal-chevron" aria-hidden="true"></span>';
+  toggle.firstChild.textContent = text;
+}
+
+document.addEventListener("pointerdown", e => {
+  if (!guideOpen) return;
+  if (e.target.closest("#guide, #guide-toggle")) return;
+  guideOpen = false;
+  renderActions();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && guideOpen) {
+    guideOpen = false;
+    renderActions();
+    document.getElementById("guide-toggle").focus();
+  }
+});
+
 document.getElementById("guide-toggle").addEventListener("click", () => {
   guideOpen = !guideOpen;
   renderActions();
@@ -2054,6 +2063,794 @@ document.getElementById("guide-toggle").addEventListener("click", () => {
 document.getElementById("guide").addEventListener("mousedown", e => {
   if (e.target.closest("button") && selectedHostId) e.preventDefault();
 });
+
+// ---------------------------------------------------------------- Inline terminal prompts
+let jumpedStep = null;
+let currentGhost = null;
+let ghostFilling = false;
+
+function selectedGuideStep() {
+  if (jumpedStep && guideDone.has(jumpedStep)) jumpedStep = null;
+  if (jumpedStep) return GUIDE.find(s => s.id === jumpedStep);
+  return GUIDE.find(s => !guideDone.has(s.id)) || null;
+}
+
+function ghostTail(st) {
+  return (st.displayBuf || st.textBuf || "").slice(-4000).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+}
+
+function mitTelnetHostPrompt(st) {
+  if (st.host.id !== "mit-ai" || st.remote || st.telnetMode !== "host") return false;
+  return true;
+}
+
+function trackGhostOutput(st, text) {
+  const combined = (st.ghostScan || "") + text;
+  const previousLength = (st.ghostScan || "").length;
+  const events = [];
+  const scan = (re, fn) => {
+    for (const m of combined.matchAll(re)) {
+      const end = m.index + m[0].length;
+      if (end > previousLength) events.push({ end, fn });
+    }
+  };
+  if (st.host.id === "mit-ai") {
+    scan(/User TELNET(?:\.\d+)?/g, () => { st.telnetMode = "starting"; });
+    scan(/Open connection to/g, () => {
+      // A connection command already containing a host prints that host itself.
+      st.telnetMode = "host";
+    });
+    scan(/Trying\.\.\./g, () => { st.telnetMode = "connecting"; });
+    scan(/TELNET>[ ]*/g, () => { st.telnetMode = "command"; });
+    scan(/Confirm\?/g, () => { st.telnetConfirm = true; });
+    scan(/(?:^|[\r\n]):KILL[ ]*/g, () => {
+      if (st.telnetMode) { st.telnetMode = null; st.telnetConfirm = false; }
+    });
+    scan(/LOGIN\?[ ]/g, () => { st.ddtLoginPrompt = true; });
+    scan(/QUIT\?[ ]/g, () => { st.ddtQuitPrompt = true; });
+  } else if (st.host.id === "bbn-tenex") {
+    scan(/User Telnet[^\r\n]*/g, () => { st.telnetMode = "bbn"; });
+  }
+  events.sort((a, b) => a.end - b.end);
+  for (const e of events) e.fn();
+  st.ghostScan = combined.slice(-160);
+
+  for (const rec of st.ghostRecords || []) {
+    rec.out = (rec.out + text).slice(-16000);
+  }
+}
+
+function destinationForInput(st, line) {
+  const value = line.trim().toUpperCase();
+  if (st.host.id === "mit-ai" && !st.remote) {
+    let arg = null;
+    const m = value.match(/^:(?:NCPTN|TELNET|TN)\s+(\S+)$/);
+    if (m) arg = m[1];
+    else if (mitTelnetHostPrompt(st)) arg = value;
+    if (arg === "13") return "su-ai";
+    if (arg === "361") return "bbn-tenex";
+  }
+  if (st.host.id === "bbn-tenex" && !st.remote) {
+    let arg = null;
+    const m = value.match(/^TELNET\s+(\S+)$/);
+    if (m) arg = m[1];
+    else if (st.telnetMode === "bbn") arg = value;
+    if (arg === "MIT-AI" || arg === "206") return "mit-ai";
+    if (arg === "SU-AI" || arg === "13") return "su-ai";
+  }
+  return null;
+}
+
+function destinationReady(st, id) {
+  const dst = hostState.get(id);
+  if (dst.phase !== "online") return false;
+  const srcAge = Date.now() - (st.onlineAt || Date.now());
+  if (srcAge < 5000) return false;
+  if (st.host.id === "bbn-tenex" && !(st.visited || []).length) {
+    const srcImp = impState.get(st.host.imp);
+    const attached = srcImp?.hiReady?.[st.host.hostIdx + 1];
+    if (!attached && srcAge < 20000) return false;
+  }
+  if (dst.reachable) return true;
+  const path = ACTION_ROUTES[st.host.id + ">" + id];
+  const imp = impState.get(dst.host.imp);
+  const age = Date.now() - (dst.onlineAt || Date.now());
+  const routed = !path || path.every(n => {
+    const r = impState.get(n)?.rut;
+    return r && r[dst.host.imp] !== undefined && r[st.host.imp] !== undefined;
+  });
+  return age >= (id === "su-ai" ? 18000 : 8000) && routed &&
+    (!!imp?.hiReady?.[dst.host.hostIdx + 1] || age >= (id === "su-ai" ? 25000 : 12000));
+}
+
+function recordGhostInput(st, data) {
+  if (st.host.id === "mit-ai" && !st.remote && st.telnetMode && data.includes("\x1a")) {
+    st.telnetMode = null;
+    st.telnetConfirm = false;
+    st.ghostWait = null;
+  }
+  let line = (st.inputLine || []).join("");
+  const normalized = data.replace(/\r\n/g, "\r");
+  for (const ch of normalized) {
+    if (ch === "\r" || ch === "\n") {
+      const rec = {
+        line: line.trim(), os: effectiveOS(st), local: !st.remote,
+        loggedIn: st.remote ? st.remoteLoggedIn : st.loggedIn,
+        at: performance.now(), out: "", dest: destinationForInput(st, line)
+      };
+      (st.ghostRecords ||= []).push(rec);
+      st.ghostWait = rec;
+      st.ghostError = "";
+      line = "";
+      if (st.host.id === "mit-ai" && mitTelnetHostPrompt(st) && rec.line) {
+        st.telnetSubmitted = true;
+      }
+    } else if (ch === "\x7f" || ch === "\b") line = line.slice(0, -1);
+    else if (ch < " ") {
+      if (ch === "\x07" || ch === "\x03" || ch === "\x15" || ch === "\x1a" || ch === "\x1e") line = "";
+    } else line += ch;
+  }
+}
+
+let bypassGhostIntercept = false;
+function interceptGhostInput(st, data) {
+  if (bypassGhostIntercept || actionRunning) return false;
+  const idx = data.search(/[\r\n]/);
+  if (idx < 0) return false;
+  const line = (st.inputLine || []).join("") + data.slice(0, idx);
+  const dest = destinationForInput(st, line);
+  if (!dest) return false;
+  const rest = data.slice(idx);
+  const ready = destinationReady(st, dest);
+  const retryable = st.host.id === "bbn-tenex" && /^(?:\r\n|\r|\n)$/.test(rest);
+  if (ready && !retryable) return false;
+
+  if (idx > 0) {
+    bypassGhostIntercept = true;
+    try { terminalData(st, data.slice(0, idx)); }
+    finally { bypassGhostIntercept = false; }
+  }
+  withActions(async () => {
+    if (!ready) {
+      await prepareDestination(st, dest);
+      if (!retryable) {
+        bypassGhostIntercept = true;
+        try { sendDeferredGhostInput(st, rest); }
+        finally { bypassGhostIntercept = false; }
+        return;
+      }
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const m = mark(st);
+      if (attempt === 0) {
+        sendDeferredGhostInput(st, rest);
+      } else {
+        for (const ch of line.trim().replace(/^TELNET\s+/i, "")) {
+          terminalBypass(st, ch);
+          await sleep(30);
+        }
+        sendDeferredGhostInput(st, "\r");
+      }
+      let failed = false;
+      try {
+        await waitUntil(st, m, out => {
+          if (st.remote === dest) return true;
+          if (/is incomplete|host is disconnected|Connection (?:refused|failed|rejected)|Host (?:is )?down|Connection closed/i.test(out) &&
+              /#[ ]*$/.test(out) && quiet(st, 300)) {
+            failed = true;
+            return true;
+          }
+          return false;
+        }, 25000, "No response from " + SHORT_NAMES[dest] + ".");
+      } catch (e) {
+        return;
+      }
+      if (!failed) {
+        st.visited ||= [];
+        st.visited.push(dest);
+        return;
+      }
+      if (attempt === 2) return;
+      setStatus("Connection did not open. Retrying " + SHORT_NAMES[dest] + "…");
+      await sleep(4000);
+      if (st.remote || !/#[ ]*$/.test(st.textBuf)) return;
+    }
+  }, { kind: "action", label: "Connect to " + SHORT_NAMES[dest], terminal: st.host.id,
+       initial: ready ? "Connecting to " + SHORT_NAMES[dest] + "…" : "Starting " + hostState.get(dest).host.name + "…",
+       connectionWait: true });
+  return true;
+}
+
+function terminalBypass(st, data) {
+  recordGhostInput(st, data);
+  hostInput(st, data);
+}
+
+function sendDeferredGhostInput(st, data) {
+  recordGhostInput(st, data);
+  st.manualPending = mark(st);
+  st.manualAt = performance.now();
+  st.manualCommand = { line: (st.inputLine || []).join("").trim(), os: effectiveOS(st), mark: mark(st) };
+  hostInput(st, data.replace(/\r\n|\n/g, "\r"));
+}
+
+function observeGhostGuides() {
+  for (const st of hostState.values()) {
+    const records = st.ghostRecords || [];
+    const keep = [];
+    for (const rec of records) {
+      const age = performance.now() - rec.at;
+      const out = rec.out;
+      const settled = out.length > 0 && quiet(st, 450);
+      if (st.remote === "mit-ai" && rec.os === "mit-ai" && /^:LOGIN\s+GUEST$/i.test(rec.line) &&
+          /GUEST\d+|\bLOGIN\s+GUEST\s+\d+/i.test(out.split(/\r?\n/).slice(1).join("\n"))) {
+        st.remoteLoggedIn = true;
+      }
+      if (st.remote === "mit-ai" && rec.os === "mit-ai" && /^:LOGIN\s+GUEST$/i.test(rec.line) &&
+          settled && !/\?|FAILED|NO SUCH/i.test(out)) {
+        st.remoteLoggedIn = true;
+      }
+
+      let done = null;
+      const c = rec.line.toUpperCase().replace(/\s+/g, " ");
+      if (st.host.id === "mit-ai" && rec.local && rec.loggedIn) {
+        if (/^:WHO\b/.test(c) && /(?:^|[\r\n])(?:[A-Z]\d+\s|.*:KILL)/.test(out) && settled) done = "who";
+        if (/^:LISTF\s+\.\s+SPCWAR/i.test(c) && /FREE BLOCKS|SPCWAR/.test(out.split(/\n/).slice(1).join("\n")) && settled) done = "files";
+      }
+      if (st.host.id === "mit-ai" && !rec.local && rec.os === "su-ai" && c === "SYSTAT" &&
+          /JOB QUEUE|UPTIME/.test(out) && settled) done = "stanford";
+      if (st.host.id === "bbn-tenex" && !rec.local && rec.os === "mit-ai" && /^:WHO\b/.test(c) &&
+          /:KILL|[TD]\d+\s/.test(out) && settled) done = "who-bbn";
+      if (done === "who-bbn") done = "bbn";
+      if (done) guideDone.add(done);
+
+      if (!done && age < 35000 && !(settled && age > 2500)) keep.push(rec);
+    }
+    st.ghostRecords = keep;
+
+    const tail = ghostTail(st);
+    if (st.host.id === "bbn-tenex" && st.telnetMode === "bbn" && !st.remote &&
+        /(?:^|[\r\n])@[ ]?$/.test(tail)) st.telnetMode = null;
+    if (st.loggedIn) {
+      st.ddtLoginPrompt = false;
+    }
+  }
+}
+
+function sizeLabel(id) {
+  const dst = hostState.get(id);
+  if (dst.phase === "idle") return " · " + (dst.host.downloadMB < 10 ? dst.host.downloadMB : Math.round(dst.host.downloadMB)) + " MB";
+  return "";
+}
+
+function connectGhost(st, dest, hostPrompt = false) {
+  const h = hostState.get(dest).host;
+  let cmd;
+  if (st.host.id === "mit-ai") cmd = hostPrompt ? h.octal : ":NCPTN " + h.octal;
+  else cmd = hostPrompt ? h.name : "TELNET " + h.name;
+  return { cmd, label: (hostPrompt ? "" : "connect to ") + SHORT_NAMES[dest] + sizeLabel(dest), dest };
+}
+
+function switchGhost(dest) {
+  return { go: dest, label: "Go to " + SHORT_NAMES[dest] + sizeLabel(dest) };
+}
+
+function controlGhost(cmd, key, label, extra = {}) {
+  return { cmd, key, label, control: true, ...extra };
+}
+
+function loginGhost(os) {
+  if (os === "mit-ai") return { cmd: ":LOGIN GUEST", label: "log in" };
+  if (os === "bbn-tenex") return { cmd: "LOGIN GUEST SECRET 1", label: "log in" };
+  return { cmd: "LOGIN NET,GUE", label: "log in to Stanford" };
+}
+
+function disconnectGhost(st) {
+  const back = "return to " + SHORT_NAMES[st.host.id];
+  if (st.host.id === "mit-ai") return controlGhost("Ctrl-^", "\x1e", back, { disconnect: true });
+  return controlGhost("Ctrl-Z", "\x1a", back, { disconnect: true });
+}
+
+function ghostFor(st) {
+  if (!st || st.phase !== "online" || !st.opened || st.consoleStarting) return null;
+  const step = selectedGuideStep();
+  const tail = ghostTail(st);
+  const id = st.host.id;
+  const os = effectiveOS(st);
+  const waiting = st.ghostWait;
+  const elapsed = waiting ? performance.now() - waiting.at : Infinity;
+
+  // Subprogram prompts take precedence over the main sequence.
+  if (NAME_PROMPT.test(st.textBuf)) {
+    if (!step) return null;
+    return { cmd: "GUEST", label: "name" };
+  }
+  if (id === "mit-ai" && st.telnetConfirm && /Confirm\?[ ]*$/.test(tail)) {
+    return controlGhost("Y", "Y", "quit Telnet");
+  }
+  if (id === "mit-ai" && /TELNET>[ ]*$/.test(tail) && st.telnetMode) {
+    st.telnetConfirm = false;
+    return controlGhost("Q", "Q", "quit Telnet");
+  }
+  if (mitTelnetHostPrompt(st)) {
+    const lastOpen = tail.lastIndexOf("Open connection to");
+    const after = lastOpen >= 0 ? tail.slice(lastOpen + "Open connection to".length) : "";
+    const typed = (st.inputLine || []).join("");
+    const leftover = after.replace(/\r/g, "");
+    const polluted = !typed && leftover.trim().length > 0;
+    if (polluted || (typed && !"13".startsWith(typed) && !"361".startsWith(typed))) {
+      // A bare :NCPTN leaves part of its own name in ITS Telnet's host prompt.
+      // Offer a reset, then the Stanford address.
+      return { cmd: "Backspace", label: "then 13 Stanford", control: true,
+               key: "\x7f", resetHost: true, escapeTelnet: true };
+    }
+    let dest = "su-ai";
+    if (typed && "361".startsWith(typed)) dest = "bbn-tenex";
+    return { ...connectGhost(st, dest, true), escapeTelnet: true, telnetHost: true };
+  }
+  const bbnLine = tail.split(/[\r\n]/).pop();
+  if (id === "bbn-tenex" && st.telnetMode === "bbn" && /^#/.test(bbnLine)) {
+    const content = bbnLine.slice(1).trim().toUpperCase();
+    const reset = { cmd: "Ctrl-Z", key: "\x1a", control: true, label: "clear line",
+                    resetHost: false, abort: false, clearBBN: true, escapeBBN: true };
+    if (st.remote) {
+      if (!content) return { cmd: "DISCONNECT", label: "disconnect", escapeBBN: true };
+    } else {
+      if (st.bbnLeftRemote || !step) {
+        if (!content || "QUIT".startsWith(content)) return { cmd: "QUIT", label: "quit Telnet" };
+        return reset;
+      }
+      const suggested = step.id === "stanford" ? "su-ai" : "mit-ai";
+      let dest = suggested;
+      if (content && "SU-AI".startsWith(content)) dest = "su-ai";
+      else if (content && "MIT-AI".startsWith(content)) dest = "mit-ai";
+      const g = connectGhost(st, dest, true);
+      if (content && !g.cmd.startsWith(content) && !"QUIT".startsWith(content)) return reset;
+      if (content && "QUIT".startsWith(content) && !g.cmd.startsWith(content))
+        return { cmd: "QUIT", label: "quit Telnet" };
+      return { ...g, escapeBBN: true };
+    }
+    return reset;
+  }
+
+  if (waiting && elapsed < 1800) {
+    const got = waiting.out.length > 0;
+    if (!got || !quiet(st, 400)) return null;
+    if (waiting.dest && !st.remote && elapsed < 1800 && !/\?|failed|refused|disconnected/i.test(waiting.out)) return null;
+  }
+  if (waiting?.dest && !st.remote && elapsed < 12000 &&
+      !/failed|refused|disconnected|incomplete|can't be opened|can't open|Host .*down|\?/i.test(waiting.out)) {
+    if (st.telnetMode === "connecting" || id === "bbn-tenex") return null;
+  }
+
+  // Recover from an unknown subprogram if a command never returned to its prompt.
+  if (waiting && elapsed >= 1800 && !atPrompt(st) && !st.remote &&
+      !/LOGIN\?[ ]*(?:\r?\n)?[ ]*$/.test(tail)) {
+    const response = waiting.out;
+    const error = /(?:^|[\r\n])[^\r\n]*\?[ ]*(?:\r?\n|[ ]*$)/.test(response);
+    if (!error) {
+      if (id === "mit-ai" && st.telnetMode) return { cmd: "", label: "", escapeTelnet: true, escapeOnly: true };
+      if (id === "mit-ai" && /^:(?:INFO|EMACS|TECO|PEEK|FTP|UT|HACTRN)/i.test(waiting.line))
+        return controlGhost("Ctrl-G", "\x07", "exit program", { abort: true });
+      if (id === "bbn-tenex" && /^(?:EMACS|TECO|FTP|BASIC)/i.test(waiting.line))
+        return controlGhost("Ctrl-C", "\x03", "exit program", { abort: true });
+    }
+  }
+
+  if (!step) return null;
+
+  if (st.remote && !st.remoteLoggedIn && !st.remoteHandshakeDone && st.remoteHandshake !== undefined) {
+    const h = st.remoteHandshake;
+    let started = false;
+    if (st.remote === "su-ai") {
+      const idx = h.indexOf("HELP ARPA");
+      started = idx >= 0 && /(?:^|[\r\n])\./.test(h.slice(idx));
+    } else if (st.remote === "mit-ai") {
+      started = /Happy hacking!/.test(h);
+    } else if (st.remote === "bbn-tenex") {
+      started = /(?:^|[\r\n])@/.test(h) ||
+        (/TENEX|Welcome/i.test(h) && quiet(st, 700)) ||
+        (/(?:^|[\r\n])[ ]*Open[ ]*\r?\n/.test(h) && quiet(st, 2500));
+    }
+    if (started) st.remoteHandshakeDone = true;
+    else {
+      const age = performance.now() - (st.remoteHandshakeAt || 0);
+      if (age < 20000) return null;
+      return disconnectGhost(st);
+    }
+  }
+
+  if (st.remote) {
+    if (!st.remoteLoggedIn) {
+      if (os === "bbn-tenex" && !atPrompt(st)) return controlGhost("Ctrl-C", "\x03", "BBN prompt");
+      return loginGhost(os);
+    }
+    if (id === "mit-ai" && os === "su-ai" && !guideDone.has("stanford") &&
+        (!jumpedStep || jumpedStep === "stanford")) return { cmd: "SYSTAT", label: "list Stanford jobs" };
+    if (id === "bbn-tenex" && os === "mit-ai" && !guideDone.has("bbn") &&
+        (!jumpedStep || jumpedStep === "bbn")) return { cmd: ":WHO", label: "list MIT users" };
+    if (step.terminal !== id) return switchGhost(step.terminal);
+    return disconnectGhost(st);
+  }
+
+  if (id === "su-ai") {
+    // Stanford's own console requires a password; visitors connect over the network.
+    return switchGhost(step.terminal === "bbn-tenex" ? "bbn-tenex" : "mit-ai");
+  }
+  if (!st.loggedIn) return loginGhost(id);
+
+  let here = step;
+  // A visitor who starts on BBN can continue on that machine.
+  if (id === "bbn-tenex" && !jumpedStep && !guideDone.has("bbn")) {
+    here = GUIDE.find(s => s.id === "bbn");
+  }
+  if (here.terminal !== id) return switchGhost(here.terminal);
+  switch (here.id) {
+    case "login": return null;
+    case "who": return { cmd: ":WHO", label: "list users" };
+    case "stanford": return connectGhost(st, "su-ai");
+    case "bbn": return connectGhost(st, "mit-ai");
+    case "files": return { cmd: ":LISTF . SPCWAR", label: "list Spacewar files" };
+  }
+  return null;
+}
+
+const ghostEl = document.createElement("div");
+ghostEl.id = "terminal-ghost";
+ghostEl.hidden = true;
+termMount.appendChild(ghostEl);
+
+function clearGhostInput(st) {
+  const n = (st.inputLine || []).length;
+  for (let i = 0; i < n; i++) sendErase(st);
+}
+
+async function fillGhost(st, g = ghostFor(st)) {
+  if (!g || actionRunning || ghostFilling) return;
+  if (g.go) {
+    selectAndBootHost(g.go);
+    focusTerminal();
+    return;
+  }
+  ghostFilling = true;
+  try {
+    st.term.scrollToBottom();
+    if (g.disconnect) {
+      // Start the action after this function sets its lock; use the existing disconnect sequence.
+      ghostFilling = false;
+      await withActions(async () => {
+        if (st.inputLine?.length) {
+          clearGhostInput(st);
+          await sleep(200);
+        }
+        await disconnectHost(st);
+        st.telnetMode = null;
+      }, { kind: "action", label: "Disconnect", terminal: st.host.id, initial: "Disconnecting…" });
+      return;
+    }
+    if (g.resetHost) {
+      hostInput(st, "\x7f");
+      st.inputLine = [];
+      await sleep(350);
+      return;
+    }
+    if (g.control) {
+      st.inputLine = [];
+      hostInput(st, g.key);
+      if (g.abort) {
+        st.ghostWait = null;
+        st.telnetMode = null;
+      }
+      await sleep(150);
+      return;
+    }
+    const typed = (st.inputLine || []).join("");
+    if (!g.cmd.toUpperCase().startsWith(typed.toUpperCase())) return;
+    const suffix = g.cmd.slice(typed.length);
+    for (const ch of suffix) {
+      terminalData(st, ch);
+      await sleep(25);
+    }
+    terminalData(st, "\r");
+  } finally {
+    ghostFilling = false;
+    renderGhost();
+  }
+}
+
+async function leaveTelnet(st) {
+  if (st.host.id === "bbn-tenex") {
+    st.inputLine = [];
+    await quitBBNTelnet(st);
+    st.telnetMode = null;
+    st.remote = null;
+    st.remoteLoggedIn = false;
+    st.route = null;
+    return;
+  }
+  st.inputLine = [];
+  let clean = false;
+  try {
+    if (st.telnetMode === "host") {
+      // Telnet returns to its command prompt for a Chaosnet-only host.
+      // From there its normal Q command exits without entering the debugger.
+      let m = mark(st);
+      hostInput(st, "\x7f");
+      await waitUntil(st, m, out => /Open connection to[ \x07]*$/.test(out) && quiet(st, 150), 3000);
+      m = mark(st);
+      await typeSlowly(st, "LOCAL-TIME-SERVER\r");
+      await waitUntil(st, m, out => /TELNET>[ ]*$/.test(out), 4000);
+    }
+    if (/TELNET>[ ]*$/.test(st.textBuf)) {
+      const m = mark(st);
+      hostInput(st, "Q");
+      await waitUntil(st, m, out => /Quit/.test(out) && quiet(st, 700), 4000);
+      clean = true;
+    }
+  } catch (e) {
+    console.warn("[telnet]", e);
+  }
+  if (!clean) {
+    hostInput(st, "\x1a");
+    await sleep(600);
+  }
+  st.telnetMode = null;
+  st.telnetConfirm = false;
+  st.ghostWait = null;
+  st.inputLine = [];
+  st.manualPending = 0;
+}
+
+async function exitTelnet(st) {
+  if (actionRunning || ghostFilling) return;
+  await withActions(() => leaveTelnet(st),
+    { kind: "action", label: "Exit Telnet", terminal: st.host.id, initial: "Exiting Telnet…" });
+}
+
+function addGhostButton(parent, text, fn, cls = "") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "ghost-button " + cls;
+  b.textContent = text;
+  b.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); });
+  b.addEventListener("mousedown", e => { e.preventDefault(); e.stopPropagation(); });
+  b.addEventListener("click", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const st = hostState.get(selectedHostId);
+    if (st?.term) st.term.focus();
+    fn(st);
+  });
+  parent.appendChild(b);
+  return b;
+}
+
+function terminalLineBeforeCursor(term) {
+  const b = term.buffer.active;
+  const y = b.baseY + b.cursorY;
+  let start = y;
+  while (start > 0 && b.getLine(start)?.isWrapped) start--;
+  let text = "";
+  for (let i = start; i <= y; i++) {
+    const l = b.getLine(i);
+    if (!l) continue;
+    text += i === y ? l.translateToString(false, 0, b.cursorX) : l.translateToString(false);
+  }
+  return text;
+}
+
+function renderGhostOverlay() {
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  let g = null;
+  let status = "";
+  if (st && selectedHostId && !termMount.hidden && st.phase === "online") {
+    if (actionRunning) {
+      status = currentOperation ? liveOperationText(currentOperation) : "";
+    } else if (!ghostFilling) {
+      g = ghostFor(st);
+    }
+  } else if (st?.phase === "error" && !termMount.hidden) {
+    status = st.host.name + " failed to boot. Reload the page to retry.";
+  }
+
+  let typed = st ? (st.inputLine || []).join("") : "";
+  let remaining = "";
+  if (g?.cmd && !g.control) {
+    if (!g.cmd.toUpperCase().startsWith(typed.toUpperCase())) {
+      g = null;
+    } else {
+      const line = terminalLineBeforeCursor(st.term).toUpperCase();
+      let echoed = typed.length;
+      for (let k = typed.length; k >= 0; k--) {
+        if (line.endsWith(typed.slice(0, k).toUpperCase())) { echoed = k; break; }
+      }
+      remaining = g.cmd.slice(echoed);
+    }
+  } else if (g?.control) {
+    if (typed && !g.resetHost) {
+      // Keep escape controls available even after a mistyped command? Only when empty.
+      if (!g.disconnect && !g.abort && !g.clearBBN) g = null;
+    }
+    if (g) remaining = g.cmd;
+  }
+
+  if (st && !status && lastOperation?.state === "error" && lastOperation.terminal === st.host.id &&
+      performance.now() - actionEndedAt < 5000) {
+    status = "";
+  }
+
+  currentGhost = g;
+  if (!g && !status && !(st && lastOperation?.state === "error" && lastOperation.terminal === st.host.id)) {
+    ghostEl.hidden = true;
+    return;
+  }
+  const error = st && lastOperation?.state === "error" && lastOperation.terminal === st.host.id ?
+    lastOperation.error : "";
+  if (!g && !status && !error) { ghostEl.hidden = true; return; }
+
+  const term = st.term;
+  const screen = st.el?.querySelector(".xterm-screen");
+  if (!term || !screen) { ghostEl.hidden = true; return; }
+  const b = term.buffer.active;
+  const row = b.baseY + b.cursorY - b.viewportY;
+  if (row < 0 || row >= term.rows) { ghostEl.hidden = true; return; }
+  const rect = screen.getBoundingClientRect();
+  const sr = { left: rect.left, top: rect.top + (st.ghostShift || 0), width: rect.width, height: rect.height };
+  const mr = termMount.getBoundingClientRect();
+  const cw = sr.width / term.cols;
+  const ch = sr.height / term.rows;
+  let col = Math.min(b.cursorX, term.cols - 1);
+  const x = sr.left - mr.left + col * cw;
+  const y = sr.top - mr.top + row * ch;
+
+  const touch = window.matchMedia("(pointer: coarse)").matches || innerWidth <= 600;
+  const sig = JSON.stringify([g, remaining, typed, status, error, touch, cw.toFixed(2)]);
+  if (ghostEl.dataset.sig !== sig) {
+    ghostEl.dataset.sig = sig;
+    ghostEl.replaceChildren();
+    if (error) {
+      const e = document.createElement("span");
+      e.className = "ghost-error";
+      e.textContent = error;
+      ghostEl.appendChild(e);
+    }
+    if (status) {
+      const s = document.createElement("span");
+      s.className = "ghost-status";
+      s.textContent = status;
+      ghostEl.appendChild(s);
+    } else if (g) {
+      if (g.cmd) {
+        const t = document.createElement("span");
+        t.className = "ghost-command";
+        t.textContent = remaining || "↵";
+        if (g.control || !remaining) t.classList.add("control");
+        ghostEl.appendChild(t);
+      }
+      const meta = document.createElement("span");
+      meta.className = "ghost-meta";
+      if (g.label && !g.go) {
+        const l = document.createElement("span");
+        l.className = "ghost-label";
+        l.textContent = g.label;
+        meta.appendChild(l);
+      }
+      const snapshot = g;
+      if (g.go) {
+        addGhostButton(meta, g.label, target => fillGhost(target, ghostFor(target)));
+      } else if (!g.escapeOnly) {
+        addGhostButton(meta, touch ? "do it for me" : "Tab · do it for me", target => fillGhost(target, snapshot.cmd ? ghostFor(target) : snapshot));
+      }
+      if (g.escapeTelnet) {
+        addGhostButton(meta, "exit Telnet", target => exitTelnet(target), "ghost-escape");
+      } else if (g.escapeBBN && g.cmd !== "DISCONNECT") {
+        addGhostButton(meta, "QUIT exit Telnet", target => exitTelnet(target), "ghost-escape");
+      }
+      ghostEl.appendChild(meta);
+    }
+  }
+  ghostEl.hidden = false;
+  ghostEl.style.fontSize = term.options.fontSize + "px";
+  ghostEl.style.lineHeight = ch + "px";
+  const commandEl = ghostEl.querySelector(".ghost-command");
+  if (commandEl) commandEl.style.letterSpacing = "0px";
+
+  // Keep the suggestion on the cursor line; move supporting controls below it
+  // when the phone has too little room.
+  const leftBase = sr.left - mr.left;
+  let left = x, top = y;
+  const commandWidth = (remaining || (g?.cmd ? "↵" : "")).length * cw;
+  if (commandWidth && x + commandWidth > leftBase + sr.width + 1) {
+    left = leftBase;
+    top = y + ch;
+  }
+  if (g?.control && touch && x + ghostEl.scrollWidth > mr.width - 6 && left === x) {
+    left = leftBase;
+    top = y + ch;
+  }
+  if ((status || error) && (col > 0 || b.getLine(b.baseY + b.cursorY)?.translateToString(true))) {
+    left = leftBase;
+    top = y + ch;
+  }
+  ghostEl.style.left = left + "px";
+  ghostEl.style.top = top + "px";
+  ghostEl.style.maxWidth = Math.max(80, mr.width - left - 6) + "px";
+  const meta = ghostEl.querySelector(".ghost-meta");
+  if (meta) {
+    meta.classList.remove("below");
+    const needed = ghostEl.scrollWidth;
+    if (left + needed > mr.width - 6) {
+      meta.classList.add("below");
+      ghostEl.style.maxWidth = Math.max(commandWidth + 1, mr.width - left - 6) + "px";
+      // If the supporting text itself doesn't fit, place the whole supporting
+      // row at the left edge on the following line.
+      if (meta.scrollWidth > mr.width - left - 6) {
+        ghostEl.style.left = left + "px";
+        meta.style.marginLeft = (leftBase - left) + "px";
+        meta.style.width = (mr.width - leftBase - 8) + "px";
+        ghostEl.style.maxWidth = "none";
+      } else {
+        meta.style.marginLeft = "";
+        meta.style.width = "";
+      }
+    } else {
+      meta.style.marginLeft = "";
+      meta.style.width = "";
+    }
+  }
+  const gh = ghostEl.offsetHeight;
+  const overflow = top + gh - (mr.height - 2);
+  let shift = 0;
+  if (overflow > 0) {
+    // Move the displayed terminal up rather than covering its last lines.
+    shift = Math.ceil(overflow / ch) * ch;
+  }
+  applyGhostShift(st, shift);
+  ghostEl.style.top = (top - shift) + "px";
+}
+
+function applyGhostShift(st, shift) {
+  for (const other of hostState.values()) {
+    if (!other.el) continue;
+    const amount = other === st ? shift : 0;
+    if ((other.ghostShift || 0) === amount) continue;
+    other.ghostShift = amount;
+    other.el.style.transform = amount ? "translateY(-" + amount + "px)" : "";
+    other.el.style.clipPath = amount ? "inset(" + amount + "px 0 0 0)" : "";
+  }
+}
+
+let ghostHiddenAt = 0;
+function renderGhost() {
+  renderGhostOverlay();
+  if (!ghostEl.hidden) { ghostHiddenAt = 0; return; }
+  if (![...hostState.values()].some(st => st.ghostShift)) return;
+  if (!ghostHiddenAt) ghostHiddenAt = performance.now();
+  const otherShifted = [...hostState.values()].some(st => st.ghostShift && st.host.id !== selectedHostId);
+  if (otherShifted || performance.now() - ghostHiddenAt > 1200) applyGhostShift(null, 0);
+}
+
+window.addEventListener("keydown", e => {
+  if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  if (!st || !currentGhost || ghostEl.hidden || actionRunning) return;
+  const target = e.target;
+  const inTerminal = target instanceof Element && termMount.contains(target);
+  if (!inTerminal && target !== document.body) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  fillGhost(st);
+}, true);
+
+setInterval(() => {
+  if (typeof guideDone !== "undefined") {
+    renderGuide();
+    renderGhost();
+  }
+}, 120);
+termMount.addEventListener("scroll", renderGhost, true);
+termMount.addEventListener("wheel", () => requestAnimationFrame(renderGhost), { passive: true });
+
 setInterval(renderGuide, 500);
 renderGuide();
 
