@@ -148,7 +148,7 @@ const SHORT_NAMES = { "mit-ai": "MIT", "su-ai": "Stanford", "bbn-tenex": "BBN" }
 const ABOUT = {
   "mit-ai": "MIT AI Lab · ITS",
   "su-ai": "Stanford AI Lab · WAITS",
-  "bbn-tenex": "Bolt Beranek and Newman",
+  "bbn-tenex": "Bolt Beranek and Newman · TENEX",
 };
 
 // Route paths (IMP numbers) for highlighting
@@ -249,8 +249,27 @@ function hostBadge(st) {
   return { text: "error", cls: "" };
 }
 
+function tabHint(id) {
+  const st = hostState.get(id);
+  if (st.remote === "su-ai") return st.remoteLoggedIn ?
+    "Type SYSTAT or WHO on Stanford; click Disconnect " + SHORT_NAMES[id] + " from Stanford to return." :
+    "Click Log in to Stanford to log in as a guest.";
+  if (st.remote === "mit-ai") return st.remoteLoggedIn ?
+    "Type :WHO on MIT; click Disconnect " + SHORT_NAMES[id] + " from MIT to return." :
+    "Click Log in to MIT to log in as a guest.";
+  if (st.remote === "bbn-tenex") return st.remoteLoggedIn ?
+    "Type SYSTAT on BBN; click Disconnect " + SHORT_NAMES[id] + " from BBN to return." :
+    "Click Log in to BBN to log in as a guest.";
+  if (st.loggedIn && id === "mit-ai") return "Type :WHO to list users, :LISTF . SPCWAR to list files, or :NCPTN 13 to connect to Stanford.";
+  if (st.loggedIn && id === "bbn-tenex") return "Type SYSTAT to list users, TELNET MIT-AI to connect to MIT, or TELNET SU-AI to connect to Stanford.";
+  if (st.phase === "idle" && selectedHostId !== id) {
+    return "Click the " + SHORT_NAMES[id] + " tab to boot " + st.host.name + " (" + (st.host.downloadMB < 10 ? st.host.downloadMB : Math.round(st.host.downloadMB)) + " MB).";
+  }
+  return TAB_HINTS[id];
+}
+
 function renderTabs() {
-  const signature = JSON.stringify([selectedHostId, ...[...hostState.values()].map(s => [s.phase, s.remote])]);
+  const signature = JSON.stringify([selectedHostId, ...[...hostState.values()].map(s => [s.phase, s.remote, s.loggedIn, s.remoteLoggedIn])]);
   if (renderTabs.signature === signature && termTabs.children.length) return;
   renderTabs.signature = signature;
   termTabs.innerHTML = "";
@@ -266,7 +285,7 @@ function renderTabs() {
     tab.setAttribute("aria-selected", String(selectedHostId === host.id));
     const name = st.remote ? SHORT_NAMES[host.id] + " → " + SHORT_NAMES[st.remote] : SHORT_NAMES[host.id];
     tab.innerHTML = '<span class="tab-dot ' + b.cls + '"></span><span>' + name + '</span>';
-    tab.title = SHORT_NAMES[host.id] + ": " + TAB_HINTS[host.id][0].toLowerCase() + TAB_HINTS[host.id].slice(1);
+    tab.title = SHORT_NAMES[host.id] + ": " + tabHint(host.id);
     tab.setAttribute("aria-description", tab.title);
     tab.onclick = () => selectAndBootHost(host.id);
     termTabs.appendChild(tab);
@@ -278,8 +297,8 @@ function renderTabs() {
     termTabs.parentElement.appendChild(hint);
   }
   const showHint = id => {
-    const text = TAB_HINTS[id];
-    hint.textContent = text ? SHORT_NAMES[id] + ": " + text[0].toLowerCase() + text.slice(1) : "";
+    const text = tabHint(id);
+    hint.textContent = text ? SHORT_NAMES[id] + ": " + text : "";
   };
   showHint(selectedHostId);
   for (const t of termTabs.children) {
@@ -295,76 +314,148 @@ function renderIntro() {
   for (const host of HOSTS) {
     const card = document.createElement("div");
     card.className = "intro-card";
-    card.innerHTML =
-      "<h3>" + host.name + "</h3>" +
-      "<p>" + ABOUT[host.id] + "</p>" +
-      '<div class="place">' + host.downloadMB + " MB</div>";
+    const size = host.downloadMB < 10 ? host.downloadMB : Math.round(host.downloadMB);
     const btn = document.createElement("button");
     btn.className = host.id === "mit-ai" ? "btn-primary" : "btn-secondary";
     btn.dataset.quickBoot = host.id;
-    btn.textContent = "Start";
-    btn.setAttribute("aria-label", "Start " + SHORT_NAMES[host.id]);
+    btn.textContent = "Boot " + host.name + " · " + size + " MB";
     btn.onclick = () => selectAndBootHost(host.id);
-    card.appendChild(btn);
+    const desc = document.createElement("p");
+    desc.textContent = ABOUT[host.id];
+    card.append(btn, desc);
+    if (host.id === "mit-ai" || host.id === "bbn-tenex") {
+      const note = document.createElement("div");
+      note.className = "intro-note";
+      note.textContent = host.id === "mit-ai" ? "Recommended first" : "Smallest download";
+      card.appendChild(note);
+    }
     introCards.appendChild(card);
   }
+}
+
+let currentOperation = null;
+let lastOperation = null;
+const guideIsOpen = () => typeof guideOpen !== "undefined" && guideOpen;
+
+function availableActions() {
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  if (!st || st.phase !== "online") return [];
+  return (ACTIONS[st.host.id] || []).filter(act => !act.when || act.when(st));
+}
+
+function operationText(op) {
+  if (!op) return "";
+  if (op.state === "running") return actionStatus || op.initial;
+  if (op.state === "error") return "Failed: " + op.error;
+  return op.result;
+}
+
+function resultText(op, before) {
+  let st = hostState.get(op.terminal);
+  if (!op.terminal) st = hostState.get(selectedHostId);
+  if (op.kind === "action" && op.act.from) st = hostState.get(op.act.from);
+  if (!st) return "Done.";
+  if (op.act?.disconnect) return "Done. Disconnected; " + SHORT_NAMES[st.host.id] + " terminal is active.";
+  const target = SHORT_NAMES[st.host.id] + (st.remote ? " → " + SHORT_NAMES[st.remote] : "");
+  return "Done. Output in the " + target + " terminal" + (st.route ? "; route highlighted on the map." : ".");
+}
+
+function contextualActionLabel(hostId, act) {
+  const st = hostState.get(hostId);
+  const src = SHORT_NAMES[hostId];
+  const os = effectiveOS(st);
+  const machine = SHORT_NAMES[os];
+  if (act.dest) return "Connect from " + src + " to " + SHORT_NAMES[act.dest];
+  if (act.from) return "Connect from " + SHORT_NAMES[act.from] + " to Stanford";
+  if (act.disconnect) return "Disconnect " + src + " from " + SHORT_NAMES[st.remote];
+  if (act.command) {
+    const what = act.label.includes("users") ? "List users on " : act.label.includes("files") ? "List files on " :
+      act.label.includes("jobs") ? "List jobs on " : "Show time on ";
+    return what + machine + " (" + act.command.trim() + ")";
+  }
+  return act.id === "login" ? "Log in to " + src + " as GUEST" : act.label;
+}
+
+function makeActionButton(hostId, act, contextual = true) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "action" + (act.primary ? " primary" : "");
+  btn.dataset.action = act.id;
+  const label = document.createElement("span");
+  label.className = "action-label";
+  label.textContent = contextual ? contextualActionLabel(hostId, act) : act.label;
+  btn.appendChild(label);
+  btn.onclick = (event) => {
+    const repeat = lastActionClick.host === hostId && lastActionClick.id === act.id;
+    const samePosition = lastActionClick.id && Math.abs(event.clientX - lastActionClick.x) < 6 &&
+      Math.abs(event.clientY - lastActionClick.y) < 6;
+    if (actionRunning || event.detail > 1 || (performance.now() - actionEndedAt < 350 && (repeat || samePosition))) return;
+    lastActionClick = { host: hostId, id: act.id, x: event.clientX, y: event.clientY };
+    runAction(hostId, act.id);
+  };
+  return btn;
+}
+
+function operationLine(op) {
+  const el = document.createElement("div");
+  el.className = "operation-status" + (op.state === "error" ? " error" : "");
+  el.setAttribute("role", "status");
+  el.textContent = operationText(op);
+  return el;
 }
 
 function renderActions() {
   const hadFocus = termMount.contains(document.activeElement);
   renderActionsContent();
+  if (typeof renderGuide === "function" && document.getElementById("guide")) renderGuide();
   if (hadFocus && !termMount.contains(document.activeElement)) focusTerminal();
 }
 
 function renderActionsContent() {
   const st = selectedHostId ? hostState.get(selectedHostId) : null;
-  const list = st ? (ACTIONS[st.host.id] || []).filter(act => {
-    if (!act.when) return true;
-    if (st.phase !== "online") return act.id === "login";
-    return act.when(st);
-  }) : [];
   const panel = $("actions-panel");
-  panel.hidden = !st || (list.length === 0 && st.phase !== "error" && !actionStatus);
-  const signature = JSON.stringify([selectedHostId, st?.phase, st?.remote, actionRunning, list.map(a => a.id)]);
+  if (guideIsOpen()) {
+    panel.hidden = true;
+    return;
+  }
+  const list = availableActions();
+  const op = currentOperation || lastOperation;
+  panel.hidden = (!st || (list.length === 0 && st.phase !== "error")) && !op;
+  const signature = JSON.stringify([selectedHostId, st?.phase, st?.remote, actionRunning, list.map(a => a.id), op, actionStatus]);
   if (renderActionsContent.signature === signature) return;
   renderActionsContent.signature = signature;
   actionsEl.innerHTML = "";
-  if (!st) return;
-  for (const act of list) {
-    const btn = document.createElement("button");
-    btn.className = "action" + (act.primary ? " primary" : "");
-    btn.dataset.action = act.id;
-    btn.disabled = st.phase !== "online" || actionRunning;
-    const label = document.createElement("span");
-    label.className = "action-label";
-    label.textContent = act.label;
-    btn.appendChild(label);
-    btn.onclick = (event) => {
-      const repeat = lastActionClick.host === st.host.id && lastActionClick.id === act.id;
-      const samePosition = lastActionClick.id && Math.abs(event.clientX - lastActionClick.x) < 6 &&
-        Math.abs(event.clientY - lastActionClick.y) < 6;
-      if (event.detail > 1 || (performance.now() - actionEndedAt < 350 && (repeat || samePosition))) return;
-      lastActionClick = { host: st.host.id, id: act.id, x: event.clientX, y: event.clientY };
-      runAction(st.host.id, act.id);
-    };
-    actionsEl.appendChild(btn);
+
+  if (currentOperation) {
+    const block = document.createElement("div");
+    block.className = "running-operation";
+    const label = document.createElement("div");
+    label.className = "running-label";
+    label.textContent = currentOperation.label;
+    block.append(label, operationLine(currentOperation));
+    actionsEl.appendChild(block);
+    return;
   }
-  if (st.phase === "error") {
+
+  if (st?.phase === "error") {
     const n = document.createElement("div");
     n.className = "actions-note";
-    n.textContent = "Failed to start.";
+    n.textContent = st.host.name + " failed to boot. Reload the page to retry.";
     actionsEl.appendChild(n);
   }
-  const status = document.createElement("div");
-  status.className = "actions-status";
-  status.id = "actions-status";
-  status.textContent = actionStatus;
-  actionsEl.appendChild(status);
+  for (const act of list) actionsEl.appendChild(makeActionButton(st.host.id, act));
+  if (lastOperation) {
+    const line = operationLine(lastOperation);
+    line.textContent = lastOperation.label + " — " + operationText(lastOperation);
+    actionsEl.appendChild(line);
+  }
 }
 
 function updateSessionChrome() {}
 
 function updateTerminalView() {
+  $("landing-intro").hidden = !!selectedHostId;
+  document.body.classList.toggle("has-session", !!selectedHostId);
   renderTabs();
   renderActions();
   updateSessionChrome();
@@ -389,10 +480,10 @@ function updateTerminalView() {
     termFoot.hidden = true;
     const pct = st.progress.total ? Math.min(100, Math.round(100 * st.progress.loaded / st.progress.total)) : 0;
     if (st.phase === "downloading") {
-      progTitle.textContent = st.progress.cached ? "Loading…" : "Downloading " + pct + "%";
+      progTitle.textContent = st.progress.cached ? "Loading saved " + st.host.name + " disk…" : "Downloading " + st.host.name + " disk… " + pct + "%";
       progFill.style.width = (st.progress.cached ? 100 : pct) + "%";
     } else {
-      progTitle.textContent = "Starting…";
+      progTitle.textContent = "Booting " + st.host.name + "…";
       progFill.style.width = "100%";
     }
   } else {
@@ -945,8 +1036,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 function setStatus(s) {
   actionStatus = s;
-  const el = document.getElementById("actions-status");
-  if (el) el.textContent = s;
+  if (currentOperation && s === "") return;
+  renderActions();
 }
 
 async function waitOnline(hostId, timeout = 180000) {
@@ -1036,9 +1127,12 @@ async function command(st, str, timeout = 15000, os = effectiveOS(st)) {
 async function prepareDestination(source, destId) {
   const dst = hostState.get(destId);
   if (dst.phase === "idle") bootHost(destId);
-  setStatus("Starting " + SHORT_NAMES[destId] + "…");
+  if (currentOperation) currentOperation.waitingHost = destId;
+  setStatus(dst.phase === "online" ? "Waiting for " + SHORT_NAMES[destId] + " to accept connections…" :
+    "Waiting for " + SHORT_NAMES[destId] + " to download and boot…");
   await waitOnline(destId);
-  setStatus("Connecting to " + SHORT_NAMES[destId] + "…");
+  if (currentOperation) currentOperation.waitingHost = null;
+  setStatus("Waiting for the network between " + SHORT_NAMES[source.host.id] + " and " + SHORT_NAMES[destId] + "…");
   const path = ACTION_ROUTES[source.host.id + ">" + destId] || [source.host.imp, dst.host.imp];
   const t0 = performance.now();
   while (performance.now() - t0 < 60000) {
@@ -1053,9 +1147,10 @@ async function prepareDestination(source, destId) {
     const dstAge = Date.now() - (dst.onlineAt || Date.now());
     const srcAge = Date.now() - (source.onlineAt || Date.now());
     const settled = dstAge >= (destId === "su-ai" ? 18000 : 8000) && srcAge >= 5000;
-    if (routed && settled && (attached || dst.reachable || dstAge >= (destId === "su-ai" ? 25000 : 12000))) return;
+    if (routed && settled && (attached || dst.reachable || dstAge >= (destId === "su-ai" ? 25000 : 12000))) break;
     await sleep(200);
   }
+  setStatus("Opening Telnet connection from " + SHORT_NAMES[source.host.id] + " to " + SHORT_NAMES[destId] + "…");
 }
 
 async function quitMITTelnet(st) {
@@ -1173,11 +1268,11 @@ async function connectHost(st, destId) {
     st.inputLine = [];
     flushConnectionDisplay(st, attempt === 2);
     if (attempt < 2) {
-      setStatus("Waiting for " + SHORT_NAMES[destId] + "…");
+      setStatus("Connection did not open. Waiting to retry " + SHORT_NAMES[st.host.id] + " to " + SHORT_NAMES[destId] + "…");
       updateTerminalView();
       await sleep(5000 + attempt * 3000);
       await ready(st);
-      setStatus("Connecting to " + SHORT_NAMES[destId] + "…");
+      setStatus("Retrying Telnet connection from " + SHORT_NAMES[st.host.id] + " to " + SHORT_NAMES[destId] + "…");
     }
   }
   throw new Error("Could not connect to " + SHORT_NAMES[destId] + ".");
@@ -1284,21 +1379,33 @@ async function executeAction(st, act) {
   throw new Error("Unknown action.");
 }
 
-async function withActions(fn) {
+async function withActions(fn, meta = null) {
   if (actionRunning) return false;
   actionRunning = true;
-  setStatus("");
+  actionStatus = "";
+  const op = { kind: "action", label: "Running command", initial: "Running…", state: "running", ...meta };
+  currentOperation = op;
+  lastOperation = null;
   renderActions();
   let ok = true;
   try {
     await fn();
   } catch (e) {
     ok = false;
-    setStatus(e.message || String(e));
+    op.state = "error";
+    op.error = e.message || String(e);
+    actionStatus = op.error;
     console.warn("[action]", e);
   } finally {
-    if (ok) setStatus("");
+    if (ok) {
+      actionStatus = "";
+      op.state = "done";
+      op.result = resultText(op);
+    }
+    op.waitingHost = null;
     actionRunning = false;
+    currentOperation = null;
+    lastOperation = op;
     actionEndedAt = performance.now();
     for (const st of hostState.values()) {
       st.naming = false;
@@ -1306,6 +1413,7 @@ async function withActions(fn) {
       st.actionInput = [];
       if (ok) for (const data of queued) terminalData(st, data);
     }
+    if (ok && op.guide) guideDone.add(op.guide);
     renderActions();
     focusTerminal();
   }
@@ -1321,7 +1429,15 @@ async function performAction(hostId, actionId) {
 }
 
 async function runAction(hostId, actionId) {
-  return withActions(() => performAction(hostId, actionId));
+  const st = hostState.get(hostId);
+  const act = (ACTIONS[hostId] || []).find(a => a.id === actionId);
+  const terminal = act?.from || hostId;
+  return withActions(() => performAction(hostId, actionId), {
+    kind: "action", actionId, hostId, act, terminal,
+    label: act ? contextualActionLabel(hostId, act) : actionId,
+    initial: act?.command ? "Running in the " + SHORT_NAMES[effectiveOS(st)] + " session; output will appear in the " + SHORT_NAMES[terminal] + " terminal…" :
+      "Running; output will appear in the " + SHORT_NAMES[terminal] + " terminal…"
+  });
 }
 
 // ---------------------------------------------------------------- Map
@@ -1554,7 +1670,7 @@ function drawMap(now) {
   for (const [a, b] of ACTIVE_LINES) {
     const routed = (impState.get(a)?.rut?.[b] !== undefined) && (impState.get(b)?.rut?.[a] !== undefined);
     const onRoute = routeEdges.has(Math.min(a, b) + "-" + Math.max(a, b));
-    ctx.lineWidth = onRoute ? 3.5 : 1.5;
+    ctx.lineWidth = onRoute ? 6 : 1.5;
     ctx.strokeStyle = onRoute ? C.route : routed ? C.ink : C.muted;
     ctx.setLineDash(routed || onRoute ? [] : [4, 3]);
     line(a, b);
@@ -1588,7 +1704,7 @@ function drawMap(now) {
     const [x2, y2] = getNodeXY(p.to, W, H);
     ctx.fillStyle = C.packet;
     ctx.beginPath();
-    ctx.arc(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u, 3, 0, Math.PI * 2);
+    ctx.arc(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u, 2, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1741,17 +1857,29 @@ window.__arpanet = {
 
 // ---------------------------------------------------------------- Guided tour
 const TAB_HINTS = {
-  "mit-ai": "Log in, meet the locals, then cross the country to Stanford.",
-  "su-ai": "Call in from MIT or BBN and explore the Stanford AI Lab.",
-  "bbn-tenex": "Log in and call MIT or Stanford from the company that built the routers.",
+  "mit-ai": "Type :LOGIN GUEST, then :WHO to list users or :NCPTN 13 to connect to Stanford.",
+  "su-ai": "Click Connect from BBN to Stanford to log in remotely through BBN.",
+  "bbn-tenex": "Type LOGIN GUEST SECRET 1, then TELNET MIT-AI or TELNET SU-AI.",
 };
 
 async function localSession(id) {
   const st = hostState.get(id);
   selectAndBootHost(id);
+  if (st.phase !== "online") {
+    if (currentOperation) currentOperation.waitingHost = id;
+    setStatus("Waiting for " + SHORT_NAMES[id] + " to download and boot…");
+  }
   await waitOnline(id);
-  if (st.remote) await disconnectHost(st);
-  if (!st.loggedIn) await loginLocal(st);
+  if (currentOperation) currentOperation.waitingHost = null;
+  if (st.remote) {
+    setStatus("Disconnecting " + SHORT_NAMES[id] + " from " + SHORT_NAMES[st.remote] + "…");
+    await disconnectHost(st);
+  }
+  if (!st.loggedIn) {
+    setStatus("Logging in to " + SHORT_NAMES[id] + " as GUEST…");
+    await loginLocal(st);
+  }
+  if (currentOperation) setStatus("Running commands in the " + SHORT_NAMES[id] + " terminal…");
   return st;
 }
 async function connectIfNeeded(id, dest) {
@@ -1763,24 +1891,26 @@ async function connectIfNeeded(id, dest) {
     await connectHost(st, dest);
   }
   if (!st.remoteLoggedIn) {
+    setStatus("Logging in to " + SHORT_NAMES[dest] + " from " + SHORT_NAMES[id] + "…");
     const login = dest === "su-ai" ? "su-login" : dest === "mit-ai" ? "mit-login" : "bbn-login";
     await executeAction(st, ACTIONS[id].find(a => a.id === login));
   }
+  setStatus("Running command; output will appear in the " + SHORT_NAMES[id] + " terminal…");
   return st;
 }
 
 const guideDone = new Set();
 let guideOpen = false;
 const GUIDE = [
-  { id: "login", label: "Log into MIT — take a seat at the AI Lab", detail: "",
+  { id: "login", label: "Log in to MIT as GUEST", terminal: "mit-ai",
     run: async () => { await localSession("mit-ai"); } },
-  { id: "who", label: "See who's online at MIT", detail: "",
+  { id: "who", label: "List users logged in to MIT (:WHO)", terminal: "mit-ai",
     run: async () => { const st = await localSession("mit-ai"); await command(st, ":WHO\r"); } },
-  { id: "stanford", label: "Telnet cross-country to Stanford", detail: "",
+  { id: "stanford", label: "Connect from MIT to Stanford and list its jobs", terminal: "mit-ai",
     run: async () => { const st = await connectIfNeeded("mit-ai", "su-ai"); await command(st, "SYSTAT\r"); } },
-  { id: "bbn", label: "Hop from BBN back to MIT", detail: "",
+  { id: "bbn", label: "Connect from BBN to MIT and list its users", terminal: "bbn-tenex",
     run: async () => { const st = await connectIfNeeded("bbn-tenex", "mit-ai"); await command(st, ":WHO\r"); } },
-  { id: "files", label: "Dig through MIT's files for Spacewar", detail: "",
+  { id: "files", label: "List MIT Spacewar files (:LISTF . SPCWAR)", terminal: "mit-ai",
     run: async () => { const st = await localSession("mit-ai"); await command(st, ":LISTF . SPCWAR\r", 30000); } },
 ];
 
@@ -1804,47 +1934,121 @@ function observeGuide() {
     }
   }
 }
+function duplicateGuideAction(hostId, act) {
+  const key = hostId + ":" + act.id;
+  return ({
+    "mit-ai:login": "login",
+    "mit-ai:who": "who",
+    "mit-ai:stanford": "stanford",
+    "mit-ai:files": "files",
+    "su-ai:from-mit": "stanford",
+    "mit-ai:su-jobs": "stanford",
+    "bbn-tenex:mit": "bbn"
+  })[key];
+}
+
+function liveOperationText(op) {
+  if (!op) return "";
+  if (op.state === "running" && op.waitingHost) {
+    const st = hostState.get(op.waitingHost);
+    if (st.phase === "downloading") {
+      if (st.progress.cached) return "Waiting for saved " + SHORT_NAMES[st.host.id] + " disk to load…";
+      const pct = st.progress.total ? Math.min(100, Math.round(100 * st.progress.loaded / st.progress.total)) : 0;
+      return "Waiting for " + SHORT_NAMES[st.host.id] + " disk download (" + pct + "%)…";
+    }
+    if (st.phase !== "online") return "Waiting for " + SHORT_NAMES[st.host.id] + " to boot…";
+  }
+  return operationText(op);
+}
+
 function renderGuide() {
   observeGuide();
   const panel = document.getElementById("guide");
   const toggle = document.getElementById("guide-toggle");
   panel.hidden = !guideOpen;
   toggle.setAttribute("aria-expanded", String(guideOpen));
-  const sig = JSON.stringify([guideOpen, actionRunning, [...guideDone]]);
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  const extras = availableActions().filter(act => !duplicateGuideAction(selectedHostId, act));
+  const op = currentOperation || lastOperation;
+  const bootText = !currentOperation && st && (st.phase === "downloading" || st.phase === "booting") ?
+    "Waiting for " + SHORT_NAMES[st.host.id] + " to boot before showing its commands…" : "";
+  const sig = JSON.stringify([guideOpen, actionRunning, [...guideDone], selectedHostId, st?.phase, st?.remote,
+    extras.map(a => contextualActionLabel(selectedHostId, a)), op, liveOperationText(op), bootText]);
   if (renderGuide.sig === sig) return;
   renderGuide.sig = sig;
   const list = document.getElementById("guide-steps");
   list.innerHTML = "";
+  const next = GUIDE.find(step => !guideDone.has(step.id));
   GUIDE.forEach((step, i) => {
     const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
+    const active = currentOperation?.guide === step.id;
+    const latest = lastOperation?.guide === step.id;
+    // Keep the sequence readable while running, but only expose the active step as a control.
+    const b = document.createElement(actionRunning ? "div" : "button");
+    if (!actionRunning) b.type = "button";
     b.dataset.guide = step.id;
-    b.disabled = actionRunning;
-    b.className = guideDone.has(step.id) ? "done" : "";
+    b.className = "guide-step" + (guideDone.has(step.id) ? " done" : "") +
+      (active ? " running" : "") + (!actionRunning && next?.id === step.id ? " next" : "");
     const num = document.createElement("span");
     num.className = "guide-num";
-    num.textContent = guideDone.has(step.id) ? "✓" : String(i + 1);
+    num.textContent = guideDone.has(step.id) && !active ? "✓" : String(i + 1);
+    const body = document.createElement("span");
+    body.className = "guide-body";
     const label = document.createElement("span");
     label.className = "guide-label";
     label.textContent = step.label;
-    const detail = document.createElement("span");
-    detail.className = "guide-detail";
-    detail.textContent = step.detail;
-    b.append(num, label, detail);
-    b.onclick = async event => {
+    body.appendChild(label);
+    if (active || latest) {
+      const detail = document.createElement("span");
+      detail.className = "guide-detail";
+      detail.setAttribute("role", "status");
+      detail.textContent = liveOperationText(op);
+      body.appendChild(detail);
+    }
+    b.append(num, body);
+    if (!actionRunning) b.onclick = async event => {
       if (event.detail > 1 || actionRunning) return;
-      const ok = await withActions(step.run);
-      if (ok) guideDone.add(step.id);
+      await withActions(step.run, {
+        kind: "guide", guide: step.id, terminal: step.terminal, label: step.label,
+        initial: "Running; output will appear in the " + SHORT_NAMES[step.terminal] + " terminal…"
+      });
       renderGuide();
     };
     li.appendChild(b);
     list.appendChild(li);
   });
+
+  const extra = document.getElementById("guide-extra");
+  extra.innerHTML = "";
+  const separate = op && !op.guide;
+  if (separate) {
+    const block = document.createElement("div");
+    block.className = "running-operation";
+    const label = document.createElement("div");
+    label.className = "running-label";
+    label.textContent = op.label;
+    const line = operationLine(op);
+    line.textContent = liveOperationText(op);
+    block.append(label, line);
+    extra.appendChild(block);
+  }
+  if (!actionRunning && extras.length) {
+    const row = document.createElement("div");
+    row.className = "actions";
+    for (const act of extras) row.appendChild(makeActionButton(selectedHostId, act));
+    extra.appendChild(row);
+  }
+  if (bootText || st?.phase === "error") {
+    const n = document.createElement("div");
+    n.className = "operation-status";
+    n.textContent = bootText || st.host.name + " failed to boot. Reload the page to retry.";
+    extra.appendChild(n);
+  }
+  extra.hidden = !extra.children.length;
 }
 document.getElementById("guide-toggle").addEventListener("click", () => {
   guideOpen = !guideOpen;
-  renderGuide();
+  renderActions();
   if (!guideOpen) focusTerminal();
 });
 document.getElementById("guide").addEventListener("mousedown", e => {

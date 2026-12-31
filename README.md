@@ -24,7 +24,7 @@ Runs headless Chromium end-to-end: boots all 10 IMPs, verifies routing convergen
 
 ## Attribution
 
-[Arpanet Zoo](https://github.com/aap/arpanet-zoo) by [aap](https://github.com/aap) and [Oscar Vermeulen](https://obsolescence.dev) · [SIMH](https://github.com/open-simh/simh) · [ka10-simh](https://github.com/aap/ka10-simh)
+Built on [Arpanet Zoo](https://github.com/aap/arpanet-zoo) by [aap](https://github.com/aap) and [Oscar Vermeulen](https://obsolescence.dev/), which provides the machine setups, disk images, and IMP configuration; [SIMH](https://github.com/open-simh/simh) emulates the H316 IMPs and [ka10-simh](https://github.com/aap/ka10-simh) emulates the PDP-10 computers.
 
 - **Arpanet Zoo:** 1973 network topology, IMP patches, and host configurations.
 - **SIMH:** Honeywell 316 IMP simulator. **ka10-simh:** Richard Cornwell / Angelo Papenhoff PDP-10 KA10 simulator. Both compiled to WebAssembly with Emscripten.
