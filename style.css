@@ -660,3 +660,30 @@ code, kbd { background: transparent; border: 0; }
  .intro-card .place { display: none; }
  .intro-card button { grid-column: 2; }
 }
+
+/* Guided tour and machine hints */
+.top-tools { display: flex; align-items: center; gap: 26px; }
+#guide-toggle {
+  border: 0; background: transparent; padding: 0; cursor: pointer;
+  color: var(--accent); font-family: var(--display);
+  font-size: 16px; font-weight: 700;
+  text-decoration: underline; text-underline-offset: 4px;
+}
+#guide-toggle[aria-expanded="true"] { color: var(--ink); }
+#guide ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+#guide button {
+  display: flex; align-items: baseline; gap: 10px; width: 100%;
+  border: 0; background: transparent; padding: 2px 0; text-align: left;
+  cursor: pointer; color: var(--ink); font-family: var(--display); font-size: 14px;
+  line-height: 1.35;
+}
+#guide button:hover:not(:disabled) .guide-label { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+#guide button:disabled { opacity: .5; cursor: default; }
+#guide button.done { color: var(--muted); }
+.guide-num { flex: 0 0 14px; color: var(--accent); font-weight: 700; }
+#tab-hint { color: var(--muted); font-size: 12.5px; text-align: right; margin-left: auto; }
+.term-header { gap: 16px; }
+.side { gap: 16px; }
+@media (max-width: 1150px) {
+ .term-header { flex-wrap: wrap; }
+}

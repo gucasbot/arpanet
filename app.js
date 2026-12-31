@@ -266,8 +266,23 @@ function renderTabs() {
     tab.setAttribute("aria-selected", String(selectedHostId === host.id));
     const name = st.remote ? SHORT_NAMES[host.id] + " → " + SHORT_NAMES[st.remote] : SHORT_NAMES[host.id];
     tab.innerHTML = '<span class="tab-dot ' + b.cls + '"></span><span>' + name + '</span>';
+    tab.title = SHORT_NAMES[host.id] + ": " + TAB_HINTS[host.id][0].toLowerCase() + TAB_HINTS[host.id].slice(1);
+    tab.setAttribute("aria-description", tab.title);
     tab.onclick = () => selectAndBootHost(host.id);
     termTabs.appendChild(tab);
+  }
+  let hint = document.getElementById("tab-hint");
+  if (!hint) {
+    hint = document.createElement("div");
+    hint.id = "tab-hint";
+    termTabs.parentElement.appendChild(hint);
+  }
+  hint.textContent = TAB_HINTS[selectedHostId];
+  for (const t of termTabs.children) {
+    t.onmouseenter = () => { hint.textContent = TAB_HINTS[t.dataset.host]; };
+    t.onfocus = () => { hint.textContent = TAB_HINTS[t.dataset.host]; };
+    t.onmouseleave = () => { hint.textContent = TAB_HINTS[selectedHostId] || ""; };
+    t.onblur = () => { hint.textContent = TAB_HINTS[selectedHostId] || ""; };
   }
 }
 
@@ -1626,6 +1641,8 @@ function terminalTranscript(st) {
 window.__arpanet = {
   getState: () => ({
     totalPackets,
+    actionRunning,
+    actionStatus,
     selectedHostId,
     imps: Object.fromEntries([...impState.entries()].map(([n, s]) => [n, {
       started: s.started,
@@ -1644,6 +1661,7 @@ window.__arpanet = {
         remoteLoggedIn: s.remoteLoggedIn,
         raw: s.rawBuf || "",
         display: terminalTranscript(s),
+        completedCommands: s.completedCommands || [],
     }])),
   }),
   bootHost: (id) => selectAndBootHost(id),
@@ -1656,6 +1674,120 @@ window.__arpanet = {
   },
 };
 
+
+// ---------------------------------------------------------------- Guided tour
+const TAB_HINTS = {
+  "mit-ai": "Log in, meet the locals, then cross the country to Stanford.",
+  "su-ai": "Call in from MIT or BBN to see Stanford's side of the network.",
+  "bbn-tenex": "Log in and call MIT or Stanford from the company that built the routers.",
+};
+
+async function localSession(id) {
+  const st = hostState.get(id);
+  selectAndBootHost(id);
+  await waitOnline(id);
+  if (st.remote) await disconnectHost(st);
+  if (!st.loggedIn) await loginLocal(st);
+  return st;
+}
+async function connectIfNeeded(id, dest) {
+  const st = hostState.get(id);
+  if (st.remote === dest) {
+    selectAndBootHost(id);
+  } else {
+    await localSession(id);
+    await connectHost(st, dest);
+  }
+  if (!st.remoteLoggedIn) {
+    const login = dest === "su-ai" ? "su-login" : dest === "mit-ai" ? "mit-login" : "bbn-login";
+    await executeAction(st, ACTIONS[id].find(a => a.id === login));
+  }
+  return st;
+}
+
+const guideDone = new Set();
+let guideOpen = false;
+const GUIDE = [
+  { id: "login", label: "Log into MIT — take a seat at the AI Lab", detail: "",
+    run: async () => { await localSession("mit-ai"); } },
+  { id: "who", label: "See who's online at MIT", detail: "",
+    run: async () => { const st = await localSession("mit-ai"); await command(st, ":WHO\r"); } },
+  { id: "stanford", label: "Telnet to Stanford and watch the route", detail: "",
+    run: async () => { const st = await connectIfNeeded("mit-ai", "su-ai"); await command(st, "SYSTAT\r"); } },
+  { id: "bbn", label: "Call MIT from BBN", detail: "",
+    run: async () => { const st = await connectIfNeeded("bbn-tenex", "mit-ai"); await command(st, ":WHO\r"); } },
+  { id: "files", label: "Dig through MIT's files for Spacewar", detail: "",
+    run: async () => { const st = await localSession("mit-ai"); await command(st, ":LISTF . SPCWAR\r", 30000); } },
+];
+
+function observeGuide() {
+  for (const st of hostState.values()) {
+    const m = st.manualCommand;
+    if (m && mark(st) > m.mark && quiet(st, 900) && atPrompt(st)) {
+      st.completedCommands ||= [];
+      st.completedCommands.push({ os: m.os, command: m.line });
+      st.manualCommand = null;
+    }
+    const mit = hostState.get("mit-ai");
+    if (mit.loggedIn) guideDone.add("login");
+    for (const c of st.completedCommands || []) {
+      if (st.host.id === "mit-ai" && c.os === "mit-ai") {
+        if (/^:WHO\b/i.test(c.command)) guideDone.add("who");
+        if (/^:LISTF\b/i.test(c.command)) guideDone.add("files");
+      }
+    }
+  }
+}
+function renderGuide() {
+  observeGuide();
+  const panel = document.getElementById("guide");
+  const toggle = document.getElementById("guide-toggle");
+  panel.hidden = !guideOpen;
+  toggle.setAttribute("aria-expanded", String(guideOpen));
+  const sig = JSON.stringify([guideOpen, actionRunning, [...guideDone]]);
+  if (renderGuide.sig === sig) return;
+  renderGuide.sig = sig;
+  const list = document.getElementById("guide-steps");
+  list.innerHTML = "";
+  GUIDE.forEach((step, i) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.guide = step.id;
+    b.disabled = actionRunning;
+    b.className = guideDone.has(step.id) ? "done" : "";
+    const num = document.createElement("span");
+    num.className = "guide-num";
+    num.textContent = guideDone.has(step.id) ? "✓" : String(i + 1);
+    const label = document.createElement("span");
+    label.className = "guide-label";
+    label.textContent = step.label;
+    const detail = document.createElement("span");
+    detail.className = "guide-detail";
+    detail.textContent = step.detail;
+    b.append(num, label, detail);
+    b.onclick = async event => {
+      if (event.detail > 1 || actionRunning) return;
+      const ok = await withActions(step.run);
+      if (ok) guideDone.add(step.id);
+      renderGuide();
+    };
+    li.appendChild(b);
+    list.appendChild(li);
+  });
+}
+document.getElementById("guide-toggle").addEventListener("click", () => {
+  guideOpen = !guideOpen;
+  renderGuide();
+  if (!guideOpen) focusTerminal();
+});
+document.getElementById("guide").addEventListener("mousedown", e => {
+  if (e.target.closest("button") && selectedHostId) e.preventDefault();
+});
+setInterval(renderGuide, 500);
+renderGuide();
+
 renderIntro();
 updateTerminalView();
 requestAnimationFrame(drawMap);
+

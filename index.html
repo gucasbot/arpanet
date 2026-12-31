@@ -17,9 +17,12 @@
       <div class="brand">
         <h1>arpanet</h1>
       </div>
+      <div class="top-tools">
       <div class="net-pill" id="net-pill" hidden>
         <span class="dot" id="net-dot"></span>
         <span id="net-status"></span>
+      </div>
+      <button type="button" id="guide-toggle" aria-expanded="false" aria-controls="guide">What can I do?</button>
       </div>
     </header>
 
@@ -50,6 +53,9 @@
       </section>
 
       <aside class="side">
+        <section id="guide" aria-label="What can I do?" hidden>
+          <ol id="guide-steps"></ol>
+        </section>
         <section class="panel actions-panel" id="actions-panel">
           <div class="actions" id="actions"></div>
         </section>
