@@ -370,3 +370,15 @@ h1 {
 @media (max-width: 600px) {
   .footer, .footer p { white-space: normal; font-size: 10px; }
 }
+
+.term-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+}
+.intro-card { gap: 10px; }
+.intro-card .place { margin-top: -4px; }
+.intro-card button { align-self: stretch; }
+.map-card { flex: 1; min-height: 210px; display: flex; }
+.map-wrap { flex: 1; height: auto; min-height: 210px; }

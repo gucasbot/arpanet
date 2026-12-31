@@ -157,42 +157,42 @@ const ACTIONS = {
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, ":NCPTN 13\r", { waitFor: /Please type "HELP ARPA"|Open\r?\n/, timeout: 25000 }],
       route: { path: PATH_MIT_STANFORD, label: "MIT to Stanford" } },
-    { id: "su-login", label: "Log in to Stanford as a guest", desc: "Logs in at Stanford with the guest account. If Stanford asks for your name, type one and press Enter.", cmd: "LOGIN NET,GUE",
+    { id: "su-login", label: "Log in as guest",
       when: (st) => st.remote === "su-ai" && !st.remoteLoggedIn,
       steps: [{ waitFor: /Please type "HELP ARPA"|\n\./, timeout: 15000 }, "LOGIN NET,GUE\r", { waitFor: /JOB \d+\s+Stanford/, timeout: 8000 }] },
-    { id: "su-who", label: "See who is on at Stanford", desc: "Asks Stanford who is logged in.", cmd: "WHO",
+    { id: "su-who", label: "Show users",
       when: (st) => st.remote === "su-ai" && st.remoteLoggedIn,
       steps: ["WHO\r", { wait: 2500 }] },
-    { id: "su-jobs", label: "List the jobs running at Stanford", desc: "Asks Stanford for its job list.", cmd: "SYSTAT",
+    { id: "su-jobs", label: "Show jobs",
       when: (st) => st.remote === "su-ai" && st.remoteLoggedIn,
       steps: ["SYSTAT\r", { wait: 2500 }] },
-    { id: "su-back", label: "Disconnect from Stanford", desc: "Closes the connection and returns to MIT.", cmd: "",
+    { id: "su-back", label: "Disconnect",
       when: (st) => st.remote === "su-ai",
       steps: ["\x1e", { waitFor: /TELNET>/, timeout: 5000 }, "C\r", { waitFor: /Confirm/, timeout: 4000 }, "Y\r", { waitFor: /TELNET>/, timeout: 4000 }, "Q\r", { wait: 1200 }] },
-    { id: "bbn", label: "Connect to BBN over the ARPANET", desc: "Starts BBN if needed, then connects from MIT.", cmd: ":NCPTN 361",
+    { id: "bbn", label: "Connect to BBN",
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "bbn-tenex" }, { waitOnline: "bbn-tenex" }, ":NCPTN 361\r", { waitFor: /BBN-TENEX|Open connection to 361/, timeout: 25000 }],
       route: { path: PATH_MIT_BBN, label: "MIT to BBN" } },
-    { id: "bbn-login", label: "Log in to BBN as a guest", desc: "Logs in at BBN as GUEST.", cmd: "LOGIN GUEST SECRET 1",
+    { id: "bbn-login", label: "Log in as guest",
       when: (st) => st.remote === "bbn-tenex" && !st.remoteLoggedIn,
       steps: ["\x03", { wait: 800 }, "LOGIN GUEST SECRET 1\r", { waitFor: /JOB \d+ ON TTY/, timeout: 6000 }] },
-    { id: "bbn-who", label: "See who is on at BBN", desc: "Asks BBN who is logged in.", cmd: "SYSTAT",
+    { id: "bbn-who", label: "Show users",
       when: (st) => st.remote === "bbn-tenex" && st.remoteLoggedIn,
       steps: ["SYSTAT\r"] },
-    { id: "files", label: "List files", desc: "Lists files on the MIT disk. ITS may then print *ITS and IMPUS. That is its monitor prompt, not an error.", cmd: ":LISTF .",
+    { id: "files", label: "Show files",
       when: (st) => st.loggedIn && !st.remote,
       steps: [":LISTF .\r", { wait: 2000 }] },
-    { id: "who", label: "See who is logged in", desc: "Shows who is on MIT.", cmd: ":WHO",
+    { id: "who", label: "Show users",
       when: (st) => st.loggedIn && !st.remote,
       steps: [":WHO\r"] },
-    { id: "time", label: "Show the time", desc: "Asks MIT for the time and how long it has been running.", cmd: ":TIME",
+    { id: "time", label: "Show time",
       when: (st) => st.loggedIn && !st.remote,
       steps: [":TIME\r"] },
   ],
   "su-ai": [
     { id: "from-mit", label: "Connect from MIT", primary: true,
       steps: [{ boot: "su-ai" }, { goto: "mit-ai" }, { waitOnline: "mit-ai" }, { run: "login", host: "mit-ai" }, { wait: 800 }, { run: "stanford", host: "mit-ai" }] },
-    { id: "from-bbn", label: "Connect to Stanford from BBN", desc: "Starts BBN and Stanford, logs in at BBN, and connects across the network.", cmd: "TELNET SU-AI",
+    { id: "from-bbn", label: "Connect from BBN",
       steps: [{ boot: "su-ai" }, { goto: "bbn-tenex" }, { waitOnline: "bbn-tenex" }, { run: "login", host: "bbn-tenex" }, { wait: 800 }, { run: "stanford", host: "bbn-tenex" }] },
   ],
   "bbn-tenex": [
@@ -203,23 +203,23 @@ const ACTIONS = {
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, { bbnTelnet: "SU-AI", dest: "su-ai" }],
       route: { path: PATH_BBN_STANFORD, label: "BBN to Stanford" } },
-    { id: "su-login", label: "Log in to Stanford as a guest", desc: "Logs in at Stanford with the guest account. If Stanford asks for your name, type one and press Enter.", cmd: "LOGIN NET,GUE",
+    { id: "su-login", label: "Log in as guest",
       when: (st) => st.remote === "su-ai" && !st.remoteLoggedIn,
       steps: [{ waitFor: /Please type "HELP ARPA"|\n\./, timeout: 15000 }, "LOGIN NET,GUE\r", { waitFor: /JOB \d+\s+Stanford/, timeout: 8000 }] },
-    { id: "su-who", label: "See who is on at Stanford", desc: "Asks Stanford who is logged in.", cmd: "WHO",
+    { id: "su-who", label: "Show users",
       when: (st) => st.remote === "su-ai",
       steps: ["WHO\r", { wait: 2500 }] },
-    { id: "mit", label: "Connect to MIT over the ARPANET", desc: "Starts MIT if needed, then connects from BBN.", cmd: "TELNET MIT-AI",
+    { id: "mit", label: "Connect to MIT",
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "mit-ai" }, { waitOnline: "mit-ai" }, { bbnTelnet: "MIT-AI", dest: "mit-ai" }],
       route: { path: PATH_MIT_BBN, label: "BBN to MIT" } },
-    { id: "who", label: "See who is logged in", desc: "Shows who is on BBN.", cmd: "SYSTAT",
+    { id: "who", label: "Show users",
       when: (st) => st.loggedIn && !st.remote,
       steps: ["SYSTAT\r"] },
-    { id: "time", label: "Show the time", desc: "Asks BBN for the date and time.", cmd: "DAYTIME",
+    { id: "time", label: "Show time",
       when: (st) => st.loggedIn && !st.remote,
       steps: ["DAYTIME\r"] },
-    { id: "files", label: "List files", desc: "Lists files in the guest directory.", cmd: "DIRECTORY",
+    { id: "files", label: "Show files",
       when: (st) => st.loggedIn && !st.remote,
       steps: ["DIRECTORY\r"] },
   ],
@@ -798,6 +798,10 @@ function selectAndBootHost(hostId) {
 termMount.addEventListener("pointerdown", () => focusTerminal(), true);
 termMount.addEventListener("click", () => focusTerminal());
 termMount.addEventListener("touchend", () => focusTerminal());
+termMount.addEventListener("mouseup", () => {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed) focusTerminal();
+});
 
 // Typing after clicking a machine tab or an action should still reach the terminal.
 document.addEventListener("keydown", (e) => {
@@ -823,6 +827,14 @@ document.addEventListener("keydown", (e) => {
     if (k >= "A" && k <= "Z") terminalData(st, String.fromCharCode(k.charCodeAt(0) - 64));
     else if (k === "^") terminalData(st, "\x1e");
   } else terminalData(st, e.key);
+});
+
+document.addEventListener("paste", (e) => {
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  if (!st?.term || termMount.hidden || st.el.contains(e.target)) return;
+  if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable='true']")) return;
+  const text = e.clipboardData?.getData("text");
+  if (text) { e.preventDefault(); focusTerminal(); terminalData(st, text); }
 });
 
 // Keep keyboard focus in the terminal when using pointer controls.
@@ -1107,6 +1119,7 @@ function drawMap(now) {
     ctx.beginPath();
     ctx.arc(x, y, 4, 0, Math.PI * 2);
     ctx.fill();
+    if (HOSTS.some(h => h.imp === imp.number)) continue;
     ctx.fillStyle = "#111827";
     let lx = x, ly = y - 9;
     if (imp.number === 49) ly = y + 16;
@@ -1120,27 +1133,19 @@ function drawMap(now) {
   }
 
   hostHitBoxes = [];
-  ctx.font = "600 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
   for (const h of HOSTS) {
     const [hx, hy] = getNodeXY("host:" + h.id, W, H);
     const st = hostState.get(h.id);
     const isSel = selectedHostId === h.id;
     const isOnline = st.phase === "online";
-    const tw = ctx.measureText(h.name).width;
-    const pw = tw + 14, ph = 18;
-    const rx = hx - pw / 2, ry = hy - ph / 2;
-    hostHitBoxes.push({ id: h.id, x: rx, y: ry, w: pw, h: ph });
-    ctx.fillStyle = isSel ? "#111827" : (isOnline ? "#ecfdf5" : "#ffffff");
+    hostHitBoxes.push({ id: h.id, x: hx - 10, y: hy - 10, w: 20, h: 20 });
+    ctx.fillStyle = isSel ? "#111827" : (isOnline ? "#10b981" : "#ffffff");
     ctx.strokeStyle = isSel ? "#111827" : (isOnline ? "#10b981" : "#9ca3af");
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(rx, ry, pw, ph, 9);
+    ctx.rect(hx - 5, hy - 5, 10, 10);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = isSel ? "#ffffff" : (isOnline ? "#065f46" : "#111827");
-    ctx.fillText(h.name, hx, hy + 0.5);
   }
   ctx.textBaseline = "alphabetic";
 
