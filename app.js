@@ -284,6 +284,9 @@ function hostBadge(st) {
 }
 
 function renderTabs() {
+  const signature = JSON.stringify([selectedHostId, ...[...hostState.values()].map(s => [s.phase, s.progress?.loaded, s.progress?.total, s.remote, hostBadge(s).text])]);
+  if (renderTabs.signature === signature && termTabs.children.length) return;
+  renderTabs.signature = signature;
   termTabs.innerHTML = "";
   for (const host of HOSTS) {
     const st = hostState.get(host.id);
@@ -329,6 +332,12 @@ function renderIntro() {
 }
 
 function renderActions() {
+  const hadFocus = termMount.contains(document.activeElement);
+  renderActionsContent();
+  if (hadFocus && !termMount.contains(document.activeElement)) focusTerminal();
+}
+
+function renderActionsContent() {
   const st = selectedHostId ? hostState.get(selectedHostId) : null;
   actionsEl.innerHTML = "";
   if (!st) {
@@ -471,7 +480,7 @@ function updateTerminalView() {
       st.term.focus();
     } else if (st.fit) {
       requestAnimationFrame(() => {
-        try { st.fit.fit(); st.term.scrollToBottom(); st.term.focus(); } catch {}
+        try { st.fit.fit(); } catch {}
       });
     }
   }
@@ -727,20 +736,83 @@ function ensureTerminal(st) {
   st.opened = false; st.pendingBytes = [];
   term.attachCustomKeyEventHandler((e) => {
     if (e.type === "keydown" && (e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.metaKey) {
-      sendErase(st);
+      if (st.phase !== "online" || st.consoleStarting) (st.startQueue ||= []).push({ erase: true });
+      else sendErase(st);
       return false;
     }
     return true;
   });
-  term.onData((data) => {
-    if (!st.conSAB) return;
-    // Pasted or mobile input can contain DEL too.
-    if (data === "\x7f" || data === "\b") { sendErase(st); return; }
-    hostInput(st, data);
-  });
+  term.onData((data) => terminalData(st, data));
   st.el = el;
   st.term = term;
   st.fit = fit;
+}
+
+// ITS and TENEX finish booting with no interactive command prompt attached
+// to the console. Wake each shell before delivering the user's keystrokes.
+function startConsole(st) {
+  if (st.consoleReady || st.host.id === "su-ai") return;
+  st.consoleStarting = true;
+  st.startQueue = [];
+  st.consoleReady = (async () => {
+    const mit = st.host.id === "mit-ai";
+    const delay = (ms) => new Promise(r => setTimeout(r, ms));
+    try {
+      await delay(800);
+      const ready = mit ? /Happy hacking!/ : /@/;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const start = st.textBuf.length;
+        hostInput(st, mit ? "\x1a" : "\x03");
+        const t0 = performance.now();
+        let ok = false;
+        while (performance.now() - t0 < 6000) {
+          if (ready.test(st.textBuf.slice(start))) { ok = true; break; }
+          await delay(100);
+        }
+        if (ok) { st.consoleAwake = true; break; }
+      }
+      await delay(100);
+    } finally {
+      st.consoleStarting = false;
+      const queued = st.startQueue || [];
+      st.startQueue = [];
+      for (const item of queued) {
+        if (item.erase) sendErase(st);
+        else hostInput(st, item.data);
+      }
+    }
+  })();
+}
+
+function terminalData(st, data) {
+  if (!st.conSAB) return;
+  // Paste may contain newlines and several characters.
+  const normalized = data.replace(/\r\n|\n/g, "\r");
+  let pending = "";
+  const erase = () => {
+    if (pending) {
+      if (st.phase !== "online" || st.consoleStarting) (st.startQueue ||= []).push({ data: pending });
+      else hostInput(st, pending);
+      pending = "";
+    }
+    if (st.phase !== "online" || st.consoleStarting) (st.startQueue ||= []).push({ erase: true });
+    else sendErase(st);
+  };
+  if (normalized.includes("\x7f") || normalized.includes("\b")) {
+    for (const ch of normalized) {
+      if (ch === "\x7f" || ch === "\b") erase();
+      else pending += ch;
+    }
+  } else pending = normalized;
+  if (pending) {
+    if (st.phase !== "online" || st.consoleStarting) (st.startQueue ||= []).push({ data: pending });
+    else hostInput(st, pending);
+  }
+}
+
+function focusTerminal() {
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  if (st?.term && st.opened) st.term.focus();
 }
 
 function writeToTerminal(st, text) {
@@ -785,6 +857,7 @@ function bootHost(hostId) {
         ) {
           st.phase = "online";
           st.onlineMs = performance.now() - st.bootStartMs;
+          startConsole(st);
         }
       }
       updateTerminalView();
@@ -806,6 +879,47 @@ function selectAndBootHost(hostId) {
   if (st && st.phase === "idle") bootHost(hostId);
   else updateTerminalView();
   updateRouteNote();
+  focusTerminal();
+  requestAnimationFrame(() => { if (selectedHostId === hostId) focusTerminal(); });
+}
+
+// Include the padding and empty space around xterm itself.
+termMount.addEventListener("pointerdown", () => focusTerminal(), true);
+termMount.addEventListener("click", () => focusTerminal());
+termMount.addEventListener("touchend", () => focusTerminal());
+
+// Typing after clicking a machine tab or an action should still reach the terminal.
+document.addEventListener("keydown", (e) => {
+  const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  if (!st?.term || !st.opened || termMount.hidden) return;
+  const target = e.target;
+  if (target instanceof Element && st.el.contains(target)) return;
+  if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']")) return;
+  if (e.metaKey || e.isComposing || e.key === "Process" || e.key === "Dead") return;
+  if (e.ctrlKey && !e.altKey && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "v" || e.key.toLowerCase() === "a" || e.key.toLowerCase() === "r" || e.key.toLowerCase() === "l" || e.key.toLowerCase() === "f")) return;
+  if (e.altKey && !e.getModifierState?.("AltGraph")) return;
+  const printable = e.key.length === 1 || [...e.key].length === 1;
+  if (e.key === "Enter" || (e.key === " " && false)) {
+    if (target instanceof HTMLElement && target.closest("button, a")) return;
+  }
+  if (!printable && e.key !== "Enter" && e.key !== "Backspace" && e.key !== "Delete") return;
+  e.preventDefault();
+  focusTerminal();
+  if (e.key === "Backspace" || e.key === "Delete") terminalData(st, "\x7f");
+  else if (e.key === "Enter") terminalData(st, "\r");
+  else if (e.ctrlKey && !e.altKey) {
+    const k = e.key.toUpperCase();
+    if (k >= "A" && k <= "Z") terminalData(st, String.fromCharCode(k.charCodeAt(0) - 64));
+    else if (k === "^") terminalData(st, "\x1e");
+  } else terminalData(st, e.key);
+});
+
+// Keep keyboard focus in the terminal when using pointer controls.
+for (const container of [actionsEl, termTabs]) {
+  container.addEventListener("mousedown", (e) => {
+    const st = selectedHostId ? hostState.get(selectedHostId) : null;
+    if (st?.opened && e.target.closest("button")) e.preventDefault();
+  });
 }
 
 $("btn-start-tour").onclick = () => selectAndBootHost("mit-ai");
@@ -824,7 +938,10 @@ function setStatus(s) {
 async function waitOnline(hostId, timeout = 180000) {
   const t0 = performance.now();
   while (performance.now() - t0 < timeout) {
-    if (hostState.get(hostId).phase === "online") return true;
+    if (hostState.get(hostId).phase === "online") {
+      await hostState.get(hostId).consoleReady;
+      return true;
+    }
     await sleep(250);
   }
   return false;
@@ -847,7 +964,10 @@ async function runAction(hostId, actionId) {
   renderActions();
   try {
     let st = hostState.get(hostId);
-    for (const step of act.steps) {
+    if (st.consoleReady) await st.consoleReady;
+    let stepsToRun = act.steps;
+    if (actionId === "login" && st.consoleAwake) stepsToRun = act.steps.slice(3);
+    for (const step of stepsToRun) {
       if (typeof step === "string") {
         await typeSlowly(st, step);
       } else if (step.wait) {
