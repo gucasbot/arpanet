@@ -180,7 +180,6 @@ export function buildHostScript(host) {
       "attach -u imp " + impLink,
       "set lpt enabled",
       "set rti enabled",
-      "deposit rti back 18628",
       "set ddc disabled",
       "set dpb disabled",
       "set rpa disabled",

@@ -214,6 +214,43 @@ async function loadOneDisk(hostId, name, url, expectedRawSize, onProgress) {
   return new SparseMemDisk(fileSize, chunkSize, tags, chunks);
 }
 
+// ITS stores the year on its master file directory. TENEX 1.34 represents
+// dates through 2576, but rejects calendar-clock dates after 1989.
+function updateDiskDate(hostId, name, d) {
+  const year = new Date().getFullYear();
+  if (hostId === "mit-ai" && name === "rp03.0" && year >= 1965 && year <= 2027) {
+    const at = 2499 * 8192;
+    const b = new Uint8Array(64);
+    if (d.read(b, at, b.length) !== b.length) return;
+    const v = new DataView(b.buffer);
+    let marker = 0n;
+    for (const c of "M.F.D. ") marker = (marker << 6n) | BigInt(c.charCodeAt(0) - 32);
+    const old = Number(v.getBigUint64(16, true));
+    if (v.getBigUint64(40, true) === marker && old >= 1965 && old <= 2027) {
+      v.setBigUint64(16, BigInt(year), true);
+      d.write(b.subarray(16, 24), at + 16, 8);
+    }
+  }
+  if (hostId === "bbn-tenex" && name === "pack4.3330" && year >= 1975 && year <= 2575) {
+    const original = [0x29,0x6a,0x80,0x00,0x00,0x2e,0xc5,0x00,0x00];
+    const limit = Math.floor((Date.UTC(2576, 0, 1) - Date.UTC(1858, 10, 17)) / 86400000);
+    const word = limit * 262144;
+    const max = new Uint8Array([
+      original[0], original[1], original[2], original[3],
+      (word & 15),
+      (Math.floor(word / 268435456) & 255),
+      (Math.floor(word / 1048576) & 255),
+      (Math.floor(word / 4096) & 255),
+      (Math.floor(word / 16) & 255),
+    ]);
+    for (const record of [0x295ad00, 0x5333100]) {
+      const at = record + 1368;
+      const b = new Uint8Array(9);
+      if (d.read(b, at, 9) === 9 && original.every((x, i) => b[i] === x)) d.write(max, at, 9);
+    }
+  }
+}
+
 export async function createDiskRuntime(hostId, diskSpecs, onProgress) {
   // diskSpecs: [{ name: "pack0.3330", url: "...", rawBytes: 46192896 }, ...]
   const disks = new Map(); // "/sdsk/<name>" -> Disk
@@ -221,6 +258,7 @@ export async function createDiskRuntime(hostId, diskSpecs, onProgress) {
 
   for (const spec of diskSpecs) {
     const d = await loadOneDisk(hostId, spec.name, spec.url, spec.rawBytes, onProgress);
+    updateDiskDate(hostId, spec.name, d);
     disks.set("/sdsk/" + spec.name, d);
   }
 
