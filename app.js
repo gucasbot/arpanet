@@ -999,13 +999,12 @@ let hostHitBoxes = [];
 
 function getNodeXY(key, W, H) {
   const padX = W < 360 ? 25 : 28, padY = 24;
-  const padRight = W >= 600 ? 84 : W >= 340 ? 68 : 25;
   const minX = 2.4, maxX = 54.3, minY = 7.7, maxY = 35.3;
   // Use some of the spare height for readable labels without stretching the drawing on tall screens.
   const drawH = Math.min(H, Math.max(W * 0.94, Math.min(H, 240)));
   const offsetY = Math.max(0, (H - drawH) / 2);
   const proj = (pos) => [
-    padX + ((pos[0] - minX) / (maxX - minX)) * (W - padX - padRight),
+    padX + ((pos[0] - minX) / (maxX - minX)) * (W - padX * 2),
     offsetY + padY + ((pos[1] - minY) / (maxY - minY)) * (drawH - padY * 2),
   ];
   if (typeof key === "number") {
@@ -1019,7 +1018,7 @@ function getNodeXY(key, W, H) {
     const scale = Math.max(1, Math.min(1.45, W / 460));
     if (hid === "mit-ai") return [ix - 16 * scale, iy + 48 * scale];
     if (hid === "su-ai") return [ix + 35 * scale, iy + 30 * scale];
-    if (hid === "bbn-tenex") return [ix - 42 * scale, iy + 32 * scale];
+    if (hid === "bbn-tenex") return [ix - 22 * scale, iy + 34 * scale];
     return [ix, iy + 24];
   }
   return [W / 2, H / 2];
@@ -1078,7 +1077,7 @@ const PRIMARY_LABELS = {
   34: ["above", 0], 4: ["above", -5], 12: ["below", -8],
   6: ["above", 0], 31: ["above", 2], 5: ["above", 3],
   16: ["above", 0], 2: ["right", 0], 11: ["right", 0],
-  49: ["right", 0],
+  49: ["left", 0],
   "host:mit-ai": ["left", 0],
   "host:su-ai": ["below", 0],
   "host:bbn-tenex": ["left", 0],
