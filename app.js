@@ -148,7 +148,7 @@ const SHORT_NAMES = { "mit-ai": "MIT", "su-ai": "Stanford", "bbn-tenex": "BBN" }
 const ABOUT = {
   "mit-ai": "MIT AI Lab · ITS",
   "su-ai": "Stanford AI Lab · WAITS",
-  "bbn-tenex": "Bolt Beranek and Newman · TENEX",
+  "bbn-tenex": "Bolt Beranek and Newman",
 };
 
 // Route paths (IMP numbers) for highlighting
@@ -277,12 +277,16 @@ function renderTabs() {
     hint.id = "tab-hint";
     termTabs.parentElement.appendChild(hint);
   }
-  hint.textContent = TAB_HINTS[selectedHostId];
+  const showHint = id => {
+    const text = TAB_HINTS[id];
+    hint.textContent = text ? SHORT_NAMES[id] + ": " + text[0].toLowerCase() + text.slice(1) : "";
+  };
+  showHint(selectedHostId);
   for (const t of termTabs.children) {
-    t.onmouseenter = () => { hint.textContent = TAB_HINTS[t.dataset.host]; };
-    t.onfocus = () => { hint.textContent = TAB_HINTS[t.dataset.host]; };
-    t.onmouseleave = () => { hint.textContent = TAB_HINTS[selectedHostId] || ""; };
-    t.onblur = () => { hint.textContent = TAB_HINTS[selectedHostId] || ""; };
+    t.onmouseenter = () => showHint(t.dataset.host);
+    t.onfocus = () => showHint(t.dataset.host);
+    t.onmouseleave = () => showHint(selectedHostId);
+    t.onblur = () => showHint(selectedHostId);
   }
 }
 
@@ -1012,21 +1016,59 @@ async function prepareDestination(source, destId) {
   setStatus("Starting " + SHORT_NAMES[destId] + "…");
   await waitOnline(destId);
   setStatus("Connecting to " + SHORT_NAMES[destId] + "…");
+  const path = ACTION_ROUTES[source.host.id + ">" + destId] || [source.host.imp, dst.host.imp];
   const t0 = performance.now();
-  while (performance.now() - t0 < 30000) {
+  while (performance.now() - t0 < 60000) {
     const imp = impState.get(dst.host.imp);
-    const src = impState.get(source.host.imp);
     const attached = imp?.hiReady?.[dst.host.hostIdx + 1];
-    const routed = src?.rut?.[dst.host.imp] !== undefined;
-    const age = Date.now() - (dst.onlineAt || 0);
-    const settled = destId !== "su-ai" || age >= 6500;
-    if (attached && routed && settled) break;
+    const routed = path.every(n => {
+      const r = impState.get(n)?.rut;
+      return r && r[dst.host.imp] !== undefined && r[source.host.imp] !== undefined;
+    });
+    // The first routing updates arrive before the reverse path settles,
+    // and WAITS starts its network service after it starts DDT.
+    const dstAge = Date.now() - (dst.onlineAt || Date.now());
+    const srcAge = Date.now() - (source.onlineAt || Date.now());
+    const settled = dstAge >= (destId === "su-ai" ? 18000 : 8000) && srcAge >= 5000;
+    if (routed && settled && (attached || dst.reachable || dstAge >= (destId === "su-ai" ? 25000 : 12000))) return;
     await sleep(200);
   }
-  // Give a newly booted operating system time to start its network servers.
-  const minAge = destId === "su-ai" ? 6500 : 2500;
-  const remaining = minAge - (Date.now() - (dst.onlineAt || Date.now()));
-  if (remaining > 0) await sleep(remaining);
+}
+
+async function quitMITTelnet(st) {
+  if (!/TELNET>[ ]*$/.test(st.textBuf)) {
+    const m = mark(st);
+    await typeSlowly(st, "\x1e");
+    await waitUntil(st, m, out => /TELNET>[ ]*$/.test(out), 6000, "MIT Telnet did not respond.");
+  }
+  const m = mark(st);
+  await typeSlowly(st, "Q");
+  let confirmed = false;
+  await waitUntil(st, m, async out => {
+    if (/Confirm/i.test(out) && !confirmed) {
+      confirmed = true;
+      await typeSlowly(st, "Y");
+      return false;
+    }
+    return /:KILL/.test(out) && atPrompt(st, "mit-ai", out) && quiet(st, 700);
+  }, 8000, "MIT Telnet did not quit.");
+}
+
+async function quitBBNTelnet(st) {
+  if (!st.remote && atPrompt(st, "bbn-tenex") && quiet(st, 300)) return;
+  if (!/#[ ]*$/.test(st.textBuf)) {
+    const m = mark(st);
+    hostInput(st, "\x1a");
+    await waitUntil(st, m, out => /#[ ]*$/.test(out) && quiet(st, 200), 6000, "BBN Telnet did not respond.");
+  }
+  if (st.remote) {
+    const m = mark(st);
+    await typeSlowly(st, "DISCONNECT\r");
+    await waitUntil(st, m, out => /#[ ]*$/.test(out.slice(out.indexOf("DISCONNECT") + 10)) && quiet(st, 500), 10000, "BBN Telnet did not disconnect.");
+  }
+  const m = mark(st);
+  await typeSlowly(st, "QUIT\r");
+  await waitUntil(st, m, out => atPrompt(st, "bbn-tenex", out) && quiet(st, 500), 10000, "BBN Telnet did not quit.");
 }
 
 async function connectHost(st, destId) {
@@ -1060,33 +1102,58 @@ async function connectHost(st, destId) {
         if (destId === "mit-ai" && st.remote === destId && /Happy hacking!/.test(out) && quiet(st, 600)) {
           result = "ok"; return true;
         }
-        if (/Connection (?:refused|failed|rejected)|Host (?:is )?down|host is disconnected|is incomplete|Connection closed|Closed\./i.test(out) && quiet(st, 700)) {
+        if (/Connection (?:refused|failed|rejected)|Host (?:is )?down|host is disconnected|is incomplete|Connection closed|Closed\.|can.t be opened|Host .*not responding/i.test(out) && quiet(st, 700)) {
           result = "failed"; return true;
         }
         return false;
-      }, 30000, "No response from " + SHORT_NAMES[destId] + ".");
+      }, 20000, "No response from " + SHORT_NAMES[destId] + ".");
     } catch (e) {
-      throw e;
+      if (st.phase === "error") throw e;
+      result = "timeout";
     }
     if (result === "ok") {
       st.remote = destId;
       st.remoteLoggedIn = false;
+      dst.reachable = true;
       const path = ACTION_ROUTES[st.host.id + ">" + destId];
       if (path) setRoute(st, path, "to " + SHORT_NAMES[destId]);
       st.visited ||= [];
       st.visited.push(destId);
       return;
     }
-    const out = since(st, m);
-    if (localBBN) {
-      if (/#[ ]*$/.test(out)) insideTelnet = true;
-      else if (!atPrompt(st, "bbn-tenex", out)) throw new Error("Connection to " + SHORT_NAMES[destId] + " failed.");
-    } else {
+    // Reset the local Telnet client before trying again, so a failed
+    // attempt never leaves the next command at a Telnet prompt.
+    insideTelnet = false;
+    try {
+      if (localBBN) {
+        if (/#[ ]*$/.test(st.textBuf)) {
+          const q = mark(st);
+          await typeSlowly(st, "QUIT\r");
+          await waitUntil(st, q, out => atPrompt(st, "bbn-tenex", out) && quiet(st, 500), 8000);
+        } else if (!( !st.remote && atPrompt(st, "bbn-tenex"))) {
+          const q = mark(st);
+          hostInput(st, "\x03");
+          await waitUntil(st, q, out => /@[ ]*$/.test(out) && quiet(st, 500), 8000);
+        }
+      } else if (st.remote || result === "timeout" || !atPrompt(st, "mit-ai")) {
+        await quitMITTelnet(st);
+      }
+    } catch (e) {
       throw new Error("Connection to " + SHORT_NAMES[destId] + " failed.");
     }
-    await sleep(3000);
+    st.remote = null;
+    st.remoteLoggedIn = false;
+    st.route = null;
+    st.inputLine = [];
+    if (attempt < 2) {
+      setStatus("Waiting for " + SHORT_NAMES[destId] + "…");
+      updateTerminalView();
+      await sleep(5000 + attempt * 3000);
+      await ready(st);
+      setStatus("Connecting to " + SHORT_NAMES[destId] + "…");
+    }
   }
-  throw new Error("Connection to " + SHORT_NAMES[destId] + " failed.");
+  throw new Error("Could not connect to " + SHORT_NAMES[destId] + ".");
 }
 
 async function loginLocal(st) {
@@ -1129,51 +1196,41 @@ async function loginStanford(st) {
 
 async function disconnectHost(st) {
   if (!st.remote) throw new Error("Not connected.");
+  if ((st.inputLine || []).length) throw new Error("Finish or clear the command you are typing first.");
   if (st.host.id === "mit-ai") {
-    await ready(st);
+    try { await ready(st, 4000); } catch (e) { if ((st.inputLine || []).length) throw e; }
     let m = mark(st);
     await typeSlowly(st, "\x1e");
     await waitUntil(st, m, out => /TELNET>[ ]*$/.test(out), 6000, "MIT Telnet did not respond.");
     m = mark(st);
     await typeSlowly(st, "C\r");
-    await waitUntil(st, m, out => /Confirm/i.test(out), 6000, "MIT Telnet did not ask to close the connection.");
-    m = mark(st);
-    await typeSlowly(st, "Y\r");
-    await waitUntil(st, m, out => /TELNET>[ ]*$/.test(out), 6000, "MIT Telnet did not close the connection.");
+    await waitUntil(st, m, out => /Confirm|TELNET>[ ]*$/i.test(out), 6000, "MIT Telnet did not ask to close the connection.");
+    if (/Confirm/i.test(since(st, m))) {
+      m = mark(st);
+      await typeSlowly(st, "Y\r");
+      await waitUntil(st, m, out => /TELNET>[ ]*$/.test(out), 6000, "MIT Telnet did not close the connection.");
+    }
     m = mark(st);
     await typeSlowly(st, "Q\r");
-    await waitUntil(st, m, out => out.length > 0 && atPrompt(st, "mit-ai", out) && quiet(st, 700), 8000);
+    let confirmed = false;
+    await waitUntil(st, m, async out => {
+      if (/Confirm/i.test(out) && !confirmed) {
+        confirmed = true;
+        await typeSlowly(st, "Y");
+        return false;
+      }
+      return out.length > 0 && atPrompt(st, "mit-ai", out) && quiet(st, 700);
+    }, 8000);
   } else {
-    await ready(st);
-    const remote = st.remote;
-    const m = mark(st);
-    // Log out of the remote system; TENEX Telnet then returns to its own prompt.
-    const logout = remote === "su-ai" ? "KJOB\r" : remote === "mit-ai" ? ":LOGOUT\r" : "LOGOUT\r";
-    if (!st.remoteLoggedIn) {
-      throw new Error("Log in before logging out.");
-    }
-    await typeSlowly(st, logout);
-    const handled = new Set();
-    try {
-      await waitUntil(st, m, async out => {
-        if (/Confirm/i.test(out) && !handled.has("confirm")) {
-          handled.add("confirm");
-          await typeSlowly(st, "\r");
-        }
-        if (/#[ ]*$/.test(out) && !handled.has("telnet")) {
-          handled.add("telnet");
-          await typeSlowly(st, "QUIT\r");
-          return false;
-        }
-        return /(?:^|[\r\n])@[ ]*$/.test(out) &&
-          /closed|Telnet|#[\s\S]*QUIT|Connection/i.test(out) && quiet(st, 700);
-      }, 15000, "BBN did not disconnect.");
-    } catch (e) { throw e; }
+    try { await ready(st, 4000); } catch (e) { if ((st.inputLine || []).length) throw e; }
+    await quitBBNTelnet(st);
   }
   st.remote = null;
   st.remoteLoggedIn = false;
   st.route = null;
   st.inputLine = [];
+  st.manualPending = 0;
+  st.waitsLoginPending = false;
 }
 
 async function executeAction(st, act) {
@@ -1234,6 +1291,7 @@ async function withActions(fn) {
     setStatus(e.message || String(e));
     console.warn("[action]", e);
   } finally {
+    if (ok) setStatus("");
     actionRunning = false;
     actionEndedAt = performance.now();
     for (const st of hostState.values()) {
@@ -1678,7 +1736,7 @@ window.__arpanet = {
 // ---------------------------------------------------------------- Guided tour
 const TAB_HINTS = {
   "mit-ai": "Log in, meet the locals, then cross the country to Stanford.",
-  "su-ai": "Call in from MIT or BBN to see Stanford's side of the network.",
+  "su-ai": "Call in from MIT or BBN and explore the Stanford AI Lab.",
   "bbn-tenex": "Log in and call MIT or Stanford from the company that built the routers.",
 };
 
@@ -1712,9 +1770,9 @@ const GUIDE = [
     run: async () => { await localSession("mit-ai"); } },
   { id: "who", label: "See who's online at MIT", detail: "",
     run: async () => { const st = await localSession("mit-ai"); await command(st, ":WHO\r"); } },
-  { id: "stanford", label: "Telnet to Stanford and watch the route", detail: "",
+  { id: "stanford", label: "Telnet cross-country to Stanford", detail: "",
     run: async () => { const st = await connectIfNeeded("mit-ai", "su-ai"); await command(st, "SYSTAT\r"); } },
-  { id: "bbn", label: "Call MIT from BBN", detail: "",
+  { id: "bbn", label: "Hop from BBN back to MIT", detail: "",
     run: async () => { const st = await connectIfNeeded("bbn-tenex", "mit-ai"); await command(st, ":WHO\r"); } },
   { id: "files", label: "Dig through MIT's files for Spacewar", detail: "",
     run: async () => { const st = await localSession("mit-ai"); await command(st, ":LISTF . SPCWAR\r", 30000); } },
@@ -1730,6 +1788,8 @@ function observeGuide() {
     }
     const mit = hostState.get("mit-ai");
     if (mit.loggedIn) guideDone.add("login");
+    if (st.host.id === "mit-ai" && st.remote === "su-ai" && st.remoteLoggedIn && !actionRunning) guideDone.add("stanford");
+    if (st.host.id === "bbn-tenex" && st.remote === "mit-ai" && st.remoteLoggedIn && !actionRunning) guideDone.add("bbn");
     for (const c of st.completedCommands || []) {
       if (st.host.id === "mit-ai" && c.os === "mit-ai") {
         if (/^:WHO\b/i.test(c.command)) guideDone.add("who");
