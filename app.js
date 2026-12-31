@@ -340,7 +340,11 @@ function renderActionsContent() {
     label.textContent = act.label;
     btn.appendChild(label);
     btn.onclick = (event) => {
-      if (event.detail > 1 || performance.now() - actionEndedAt < 350) return;
+      const repeat = lastActionClick.host === st.host.id && lastActionClick.id === act.id;
+      const samePosition = lastActionClick.id && Math.abs(event.clientX - lastActionClick.x) < 6 &&
+        Math.abs(event.clientY - lastActionClick.y) < 6;
+      if (event.detail > 1 || (performance.now() - actionEndedAt < 350 && (repeat || samePosition))) return;
+      lastActionClick = { host: st.host.id, id: act.id, x: event.clientX, y: event.clientY };
       runAction(st.host.id, act.id);
     };
     actionsEl.appendChild(btn);
@@ -424,6 +428,7 @@ function effectiveOS(st) {
 
 // Track typed characters so an erase only rewrites the echo of the character removed.
 function hostInput(st, data) {
+  if (data) st.clearedInput = false;
   if (typeof data === "string") {
     for (const ch of data) {
       const os = effectiveOS(st);
@@ -452,6 +457,7 @@ function sendErase(st) {
   const now = performance.now();
   for (const item of q) item.at = now;
   q.push({ type: "erase", os, expected, consecutive, stage: 0, at: now });
+  if (expected !== null && !(st.inputLine || []).length) st.clearedInput = true;
   // TENEX deletes one character with Ctrl-A (rubout deletes the whole line).
   // ITS and WAITS delete one character with rubout (DEL, 0x7f).
   pushConsoleInput(st.conSAB, os === "bbn-tenex" ? "\x01" : "\x7f");
@@ -523,38 +529,28 @@ function filterNoise(st, text) {
   if (st.host.id !== "su-ai") return text;
   let s = (st.lineCarry || "") + text;
   st.lineCarry = "";
-  // Consume leftover line endings when a removed message ended at a chunk boundary.
-  if (st.noiseNewline) {
-    if (s.startsWith("\r\n")) { s = s.slice(2); st.noiseNewline = false; }
-    else if (s.startsWith("\n")) { s = s.slice(1); st.noiseNewline = false; }
-    else if (s === "\r") { st.lineCarry = ""; st.noiseCR = true; return ""; }
-    else if (!s.length) return "";
-    else st.noiseNewline = false;
-  } else if (st.noiseCR) {
-    st.noiseCR = false;
-    if (s.startsWith("\n")) s = s.slice(1);
-  }
-
   const noise = "DKB LOST PIA";
-  let holdAt = -1;
-  const ctrl = s.lastIndexOf("\x01");
-  if (ctrl >= 0 && !/[\r\n]/.test(s.slice(ctrl))) holdAt = ctrl;
-  for (let n = Math.min(noise.length - 1, s.length); n >= 1; n--) {
-    if (s.endsWith(noise.slice(0, n))) { holdAt = holdAt < 0 ? s.length - n : Math.min(holdAt, s.length - n); break; }
-  }
-  if (holdAt >= 0) {
-    st.lineCarry = s.slice(holdAt);
-    s = s.slice(0, holdAt);
-  }
-
-  s = s.replace(/\x01[^\r\n]*(?:\r?\n)?|DKB LOST PIA(?:\r?\n)?/g, (m, offset, whole) => {
-    if (offset + m.length === whole.length && !st.lineCarry) {
-      if (!m.endsWith("\n") && !m.endsWith("\r")) st.noiseNewline = true;
-      else if (m.endsWith("\r")) st.noiseCR = true;
+  let out = "";
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (st.suSuppress) {
+      i++;
+      if (c === "\r") st.suSuppress = "lf";
+      else if (c === "\n") st.suSuppress = false;
+      else if (st.suSuppress === "lf") { st.suSuppress = false; i--; }
+      continue;
     }
-    return "";
-  });
-  return s;
+    if (c === "\x01") { st.suSuppress = true; i++; continue; }
+    if (s.startsWith(noise, i)) { st.suSuppress = true; i += noise.length; continue; }
+    const rest = s.slice(i);
+    if (rest.length < noise.length && noise.startsWith(rest)) {
+      st.lineCarry = rest;
+      break;
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 function cleanBootText(hostId, text) {
@@ -765,6 +761,21 @@ function focusTerminal() {
 // four-digit years, including dates split across output chunks.
 function writeToTerminal(st, text) {
   if (!text) return;
+  if (st.connectionDisplay) {
+    st.connectionDisplay.push(text);
+    return;
+  }
+  renderTerminalText(st, text);
+}
+
+function flushConnectionDisplay(st, show = true) {
+  const pending = st.connectionDisplay || [];
+  st.connectionDisplay = null;
+  if (show) for (const text of pending) renderTerminalText(st, text);
+}
+
+function renderTerminalText(st, text) {
+  if (!text) return;
   if (st.host.id === "su-ai" || st.remote === "su-ai") {
     let out = "";
     let history = st.waitsDateHistory || "";
@@ -929,6 +940,7 @@ for (const container of [actionsEl, termTabs]) {
 let actionRunning = false;
 let actionStatus = "";
 let actionEndedAt = 0;
+let lastActionClick = {};
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 function setStatus(s) {
@@ -991,12 +1003,16 @@ function atPrompt(st, os = effectiveOS(st), text = st.textBuf) {
 }
 
 async function ready(st, timeout = 12000) {
+  if ((st.inputLine || []).length) {
+    throw new Error("Finish or clear the command you are typing first.");
+  }
   await waitUntil(st, mark(st), () => {
+    const cleared = st.clearedInput && !NAME_PROMPT.test(st.textBuf);
     if (st.manualPending) {
-      if (atPrompt(st) && quiet(st, 700) && mark(st) > st.manualPending) st.manualPending = 0;
+      if ((atPrompt(st) || cleared) && quiet(st, 700) && mark(st) > st.manualPending) st.manualPending = 0;
       else return false;
     }
-    return atPrompt(st) && quiet(st, 400);
+    return (atPrompt(st) || cleared) && quiet(st, 400);
   }, timeout, "Finish or clear the current command first.");
   if ((st.inputLine || []).length) {
     throw new Error("Finish or clear the command you are typing first.");
@@ -1086,6 +1102,7 @@ async function connectHost(st, destId) {
   let insideTelnet = false;
 
   for (let attempt = 0; attempt < 3; attempt++) {
+    st.connectionDisplay = [];
     const m = mark(st);
     const dst = hostState.get(destId);
     const cmd = localBBN ? (insideTelnet ? "" : "TELNET ") + dst.host.name + "\r" : ":NCPTN " + dst.host.octal + "\r";
@@ -1122,6 +1139,7 @@ async function connectHost(st, destId) {
       st.remote = destId;
       st.remoteLoggedIn = false;
       dst.reachable = true;
+      flushConnectionDisplay(st);
       const path = ACTION_ROUTES[st.host.id + ">" + destId];
       if (path) setRoute(st, path, "to " + SHORT_NAMES[destId]);
       st.visited ||= [];
@@ -1146,12 +1164,14 @@ async function connectHost(st, destId) {
         await quitMITTelnet(st);
       }
     } catch (e) {
+      flushConnectionDisplay(st);
       throw new Error("Connection to " + SHORT_NAMES[destId] + " failed.");
     }
     st.remote = null;
     st.remoteLoggedIn = false;
     st.route = null;
     st.inputLine = [];
+    flushConnectionDisplay(st, attempt === 2);
     if (attempt < 2) {
       setStatus("Waiting for " + SHORT_NAMES[destId] + "…");
       updateTerminalView();
@@ -1206,28 +1226,7 @@ async function disconnectHost(st) {
   if ((st.inputLine || []).length) throw new Error("Finish or clear the command you are typing first.");
   if (st.host.id === "mit-ai") {
     try { await ready(st, 4000); } catch (e) { if ((st.inputLine || []).length) throw e; }
-    let m = mark(st);
-    await typeSlowly(st, "\x1e");
-    await waitUntil(st, m, out => /TELNET>[ ]*$/.test(out), 6000, "MIT Telnet did not respond.");
-    m = mark(st);
-    await typeSlowly(st, "C\r");
-    await waitUntil(st, m, out => /Confirm|TELNET>[ ]*$/i.test(out), 6000, "MIT Telnet did not ask to close the connection.");
-    if (/Confirm/i.test(since(st, m))) {
-      m = mark(st);
-      await typeSlowly(st, "Y\r");
-      await waitUntil(st, m, out => /TELNET>[ ]*$/.test(out), 6000, "MIT Telnet did not close the connection.");
-    }
-    m = mark(st);
-    await typeSlowly(st, "Q\r");
-    let confirmed = false;
-    await waitUntil(st, m, async out => {
-      if (/Confirm/i.test(out) && !confirmed) {
-        confirmed = true;
-        await typeSlowly(st, "Y");
-        return false;
-      }
-      return out.length > 0 && atPrompt(st, "mit-ai", out) && quiet(st, 700);
-    }, 8000);
+    await quitMITTelnet(st);
   } else {
     try { await ready(st, 4000); } catch (e) { if ((st.inputLine || []).length) throw e; }
     await quitBBNTelnet(st);
@@ -1690,7 +1689,7 @@ if (window.ResizeObserver) {
 }
 
 function terminalTranscript(st) {
-  if (!st.term || !st.opened) return st.displayBuf || st.pendingBytes?.join("") || "";
+  if (!st.term || !st.opened) return cleanBootText(st.host.id, st.displayBuf || st.pendingBytes?.join("") || "");
   const b = st.term.buffer.active;
   const lines = [];
   for (let i = 0; i < b.length; i++) {
