@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ARPANET (1973) in a browser tab</title>
+  <title>arpanet</title>
   <meta name="description" content="The September 1973 ARPANET running locally in WebAssembly: 10 original Honeywell 316 IMP routers and 3 vintage PDP-10 computers (MIT ITS, Stanford WAITS, BBN TENEX)." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <script src="./coi-serviceworker.min.js"></script>
@@ -15,104 +15,55 @@
     <header class="topbar">
       <div class="brand">
         <h1>arpanet</h1>
-        <span class="brand-sub">September 1973, running in your browser</span>
       </div>
-      <div class="net-pill" id="net-pill" title="The 10 simulated IMP routers exchange routing updates until every IMP knows a path to every other IMP.">
+      <div class="net-pill" id="net-pill" hidden>
         <span class="dot" id="net-dot"></span>
-        <span id="net-status">starting 10 IMP routers…</span>
+        <span id="net-status"></span>
       </div>
     </header>
 
-    <div class="unsupported" id="unsupported-banner" hidden>
-      <strong>This browser can't run the demo.</strong> It needs <code>SharedArrayBuffer</code> to run the simulated computers in parallel. Try desktop Chrome, Edge, or Firefox, and reload once if this message stays.
-    </div>
-    <div class="mobile-note" id="mobile-note" hidden>
-      This works best on a desktop browser with a keyboard. You can still tap the buttons below to run commands.
-    </div>
+    <div class="unsupported" id="unsupported-banner" hidden>This browser is not supported. Try Chrome, Edge, or Firefox.</div>
+    <div class="mobile-note" id="mobile-note" hidden></div>
 
     <main class="workspace">
       <section class="terminal-card" id="terminal-card">
         <div class="term-header">
           <div class="machine-tabs" id="term-tabs" role="tablist"></div>
-          <div class="term-title" id="term-title"></div>
         </div>
 
-        <div class="session-bar" id="session-bar" hidden></div>
-        <div class="boot-note" id="boot-note" hidden></div>
         <div class="term-body">
           <div class="term-empty" id="term-empty">
             <div class="intro">
-              <h2>Three 1970s computers on the original ARPANET</h2>
-              <p class="intro-lead">
-                Each one is a real PDP-10 running its original operating system, emulated in this tab.
-                Pick one to start it. Its disk is downloaded once and kept in your browser.
-              </p>
               <div class="intro-cards" id="intro-cards"></div>
-              <div class="intro-feature">
-                <div>
-                  <strong>The thing to try:</strong> log into MIT, then connect from MIT to Stanford across the country.
-                  Your keystrokes travel as packets through 7 of the 1973 routers, and you can watch them move on the map.
-                </div>
-                <button class="btn-primary" id="btn-start-tour">Start at MIT</button>
-              </div>
             </div>
           </div>
 
           <div class="term-progress" id="term-progress" hidden>
-            <div class="prog-title" id="prog-title">Downloading disk images…</div>
+            <div class="prog-title" id="prog-title"></div>
             <div class="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
-            <div class="prog-sub" id="prog-sub"></div>
-            <ol class="prog-steps" id="prog-steps">
-              <li data-step="download">Download the disk</li>
-              <li data-step="boot">Start the PDP-10 and boot the operating system</li>
-              <li data-step="ready">Ready to use</li>
-            </ol>
           </div>
 
           <div class="term-mount" id="term-mount" hidden></div>
         </div>
 
-        <div class="term-foot" id="term-foot" hidden>
-          <span id="term-foot-hint">Click the terminal to type. Backspace deletes the previous character.</span>
-          <span id="term-foot-keys"></span>
-        </div>
       </section>
 
       <aside class="side">
         <section class="panel actions-panel" id="actions-panel">
-          <div class="panel-head">
-            <span class="panel-title" id="actions-title">What you can do</span>
-          </div>
           <div class="actions" id="actions"></div>
         </section>
 
         <section class="panel map-card">
-          <div class="panel-head">
-            <span class="panel-title">September 1973 ARPANET map</span>
-            <span class="pkt-counter" id="pkt-counter">0 packets</span>
-          </div>
           <div class="map-wrap" id="map-wrap">
             <canvas id="map-canvas"></canvas>
           </div>
-          <div class="map-legend">
-            <span class="leg"><i class="sw sw-live"></i>running router</span>
-            <span class="leg"><i class="sw sw-pkt"></i>packet</span>
-            <span class="leg"><i class="sw sw-route"></i>your connection</span>
-            <span class="leg"><i class="sw sw-dim"></i>other 1973 sites</span>
-          </div>
-          <div class="route-note" id="route-note" hidden></div>
         </section>
 
-        
       </aside>
     </main>
 
     <footer class="footer">
-      <p>
-        Built from <a href="https://github.com/aap/arpanet-zoo" target="_blank" rel="noreferrer">Arpanet Zoo</a> by Angelo Papenhoff and Oscar Vermeulen (<a href="https://obsolescence.dev/arpanet_zoo.html" target="_blank" rel="noreferrer">obsolescence.dev</a>).
-        Emulators: <a href="https://github.com/open-simh/simh" target="_blank" rel="noreferrer">Open SIMH</a> (H316 IMP) and <a href="https://github.com/aap/ka10-simh" target="_blank" rel="noreferrer">ka10-simh</a> (Richard Cornwell / aap PDP-10), compiled to WebAssembly.
-        Vintage systems: BBN IMP 3050 (1973), MIT ITS 1652, Stanford WAITS 6.17/K (SAILDART), BBN TENEX 1.34.0.
-      </p>
+      <p><a href="https://github.com/aap/arpanet-zoo" target="_blank" rel="noreferrer">Arpanet Zoo</a> by aap and Oscar Vermeulen · <a href="https://github.com/open-simh/simh" target="_blank" rel="noreferrer">SIMH</a> · <a href="https://github.com/aap/ka10-simh" target="_blank" rel="noreferrer">ka10-simh</a></p>
     </footer>
   </div>
 

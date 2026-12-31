@@ -9,7 +9,17 @@ import {
 } from "./topology.js";
 
 // ---------------------------------------------------------------- DOM
-const $ = (id) => document.getElementById(id);
+const removedElements = new Map();
+const $ = (id) => {
+  const el = document.getElementById(id);
+  if (el) return el;
+  if (!removedElements.has(id)) {
+    const detached = document.createElement("div");
+    detached.hidden = true;
+    removedElements.set(id, detached);
+  }
+  return removedElements.get(id);
+};
 const netDot = $("net-dot");
 const netStatus = $("net-status");
 const pktCounter = $("pkt-counter");
@@ -35,13 +45,13 @@ const routeNote = $("route-note");
 const unsupportedBanner = $("unsupported-banner");
 const mobileNote = $("mobile-note");
 
-if (window.innerWidth < 720) mobileNote.hidden = false;
+
 
 const hasSAB = typeof SharedArrayBuffer !== "undefined" && self.crossOriginIsolated;
 if (!hasSAB) {
   unsupportedBanner.hidden = false;
   netDot.className = "dot err";
-  netStatus.textContent = "This browser can't run the simulated network";
+  netStatus.textContent = "";
 }
 
 // ---------------------------------------------------------------- Network
@@ -95,19 +105,7 @@ function parseImpStatus(text) {
 }
 
 function updateNetBanner() {
-  if (!hasSAB) return;
-  let up = 0;
-  for (const s of impState.values()) if (s.started) up++;
-  const rut6 = impState.get(6)?.rut || {};
-  const mitToStanford = rut6[11] !== undefined;
-  const mitToBbn = rut6[49] !== undefined;
-  if (mitToStanford && mitToBbn) {
-    netDot.className = "dot ok";
-    netStatus.textContent = "Network ready: all " + up + " routers know routes to MIT, Stanford and BBN";
-  } else {
-    netDot.className = "dot";
-    netStatus.textContent = up + " of 10 routers started, building routing tables (about 20 seconds)";
-  }
+  $("net-pill").hidden = true;
 }
 
 if (hasSAB) {
@@ -137,30 +135,11 @@ if (hasSAB) {
 }
 
 // ---------------------------------------------------------------- Machine descriptions and actions
-const PLACES = {
-  "mit-ai": "MIT AI Lab, Cambridge",
-  "su-ai": "Stanford AI Lab, California",
-  "bbn-tenex": "BBN, Cambridge",
-};
+const SHORT_NAMES = { "mit-ai": "MIT", "su-ai": "Stanford", "bbn-tenex": "BBN" };
 const ABOUT = {
-  "mit-ai": {
-    title: "MIT-AI",
-    blurb: "The MIT Artificial Intelligence Lab PDP-10, running ITS. Commands usually start with a colon. When a command finishes, ITS often prints :KILL. That means the command ended.",
-    boot: "The lines above are ITS starting up. CRASH; NO FILES means ITS did not find a saved crash dump. That is normal here, and the system is running.",
-    keys: "",
-  },
-  "su-ai": {
-    title: "SU-AI",
-    blurb: "The Stanford Artificial Intelligence Lab PDP-10, running WAITS. This screen is the operator console. It prints system messages, and logging in here is restricted. To use Stanford as a visitor, connect from MIT or BBN.",
-    boot: "This is the Stanford operator console, not a normal user terminal. Status messages such as DKB LOST PIA are hidden. To use Stanford as a visitor, connect from MIT or BBN.",
-    keys: "",
-  },
-  "bbn-tenex": {
-    title: "BBN-TENEX",
-    blurb: "A PDP-10 at Bolt, Beranek and Newman, the company that built the ARPANET routers, running TENEX. TENEX uses an @ prompt. Its disk is small, so it starts fastest.",
-    boot: "The lines above are TENEX starting up. NO CHECKDISK and NO AUTOJOBS FILE are normal startup messages on this disk.",
-    keys: "",
-  },
+  "mit-ai": "ITS",
+  "su-ai": "WAITS",
+  "bbn-tenex": "TENEX",
 };
 
 // Route paths (IMP numbers) for highlighting
@@ -171,10 +150,10 @@ const PATH_BBN_STANFORD = [49, 5, 31, 6, 12, 4, 34, 2, 16, 11];
 // Each action: label, desc, steps. A step is a string to type, or {wait: ms}, or {waitFor: regex, timeout}.
 const ACTIONS = {
   "mit-ai": [
-    { id: "login", label: "Log in as a guest", desc: "Wakes MIT and logs in as GUEST.", cmd: ":LOGIN GUEST", primary: true,
+    { id: "login", label: "Log in as guest", primary: true,
       when: (st) => !st.loggedIn,
       steps: ["\x1a", { waitFor: /Happy hacking/, timeout: 8000 }, { wait: 300 }, ":LOGIN GUEST\r", { waitFor: /LOGIN\s+GUEST/, timeout: 6000 }] },
-    { id: "stanford", label: "Connect to Stanford over the ARPANET", desc: "Starts Stanford if needed, then connects from MIT across the country.", cmd: ":NCPTN 13", primary: true,
+    { id: "stanford", label: "Connect to Stanford", primary: true,
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, ":NCPTN 13\r", { waitFor: /Please type "HELP ARPA"|Open\r?\n/, timeout: 25000 }],
       route: { path: PATH_MIT_STANFORD, label: "MIT to Stanford" } },
@@ -211,16 +190,16 @@ const ACTIONS = {
       steps: [":TIME\r"] },
   ],
   "su-ai": [
-    { id: "from-mit", label: "Connect to Stanford from MIT", desc: "Starts MIT and Stanford, logs in at MIT, and connects across the network.", cmd: ":NCPTN 13", primary: true,
+    { id: "from-mit", label: "Connect from MIT", primary: true,
       steps: [{ boot: "su-ai" }, { goto: "mit-ai" }, { waitOnline: "mit-ai" }, { run: "login", host: "mit-ai" }, { wait: 800 }, { run: "stanford", host: "mit-ai" }] },
     { id: "from-bbn", label: "Connect to Stanford from BBN", desc: "Starts BBN and Stanford, logs in at BBN, and connects across the network.", cmd: "TELNET SU-AI",
       steps: [{ boot: "su-ai" }, { goto: "bbn-tenex" }, { waitOnline: "bbn-tenex" }, { run: "login", host: "bbn-tenex" }, { wait: 800 }, { run: "stanford", host: "bbn-tenex" }] },
   ],
   "bbn-tenex": [
-    { id: "login", label: "Log in as a guest", desc: "Wakes TENEX and logs in as GUEST.", cmd: "LOGIN GUEST SECRET 1", primary: true,
+    { id: "login", label: "Log in as guest", primary: true,
       when: (st) => !st.loggedIn,
       steps: ["\x03", { waitFor: /@/, timeout: 5000 }, { wait: 300 }, "LOGIN GUEST SECRET 1\r", { waitFor: /JOB \d+ ON TTY/, timeout: 6000 }] },
-    { id: "stanford", label: "Connect to Stanford over the ARPANET", desc: "Starts Stanford if needed, then connects from BBN.", cmd: "TELNET SU-AI", primary: true,
+    { id: "stanford", label: "Connect to Stanford", primary: true,
       when: (st) => st.loggedIn && !st.remote,
       steps: [{ boot: "su-ai" }, { waitOnline: "su-ai" }, { bbnTelnet: "SU-AI", dest: "su-ai" }],
       route: { path: PATH_BBN_STANFORD, label: "BBN to Stanford" } },
@@ -284,10 +263,12 @@ function hostBadge(st) {
 }
 
 function renderTabs() {
-  const signature = JSON.stringify([selectedHostId, ...[...hostState.values()].map(s => [s.phase, s.progress?.loaded, s.progress?.total, s.remote, hostBadge(s).text])]);
+  const signature = JSON.stringify([selectedHostId, ...[...hostState.values()].map(s => [s.phase, s.remote])]);
   if (renderTabs.signature === signature && termTabs.children.length) return;
   renderTabs.signature = signature;
   termTabs.innerHTML = "";
+  termTabs.parentElement.hidden = !selectedHostId;
+  if (!selectedHostId) return;
   for (const host of HOSTS) {
     const st = hostState.get(host.id);
     const b = hostBadge(st);
@@ -295,36 +276,27 @@ function renderTabs() {
     tab.className = "machine-tab" + (selectedHostId === host.id ? " active" : "");
     tab.dataset.host = host.id;
     tab.setAttribute("role", "tab");
-    tab.innerHTML = '<span class="tab-dot ' + b.cls + '"></span><span>' + host.name + '</span><span class="tab-place">' + PLACES[host.id] + '</span>';
-    tab.title = b.text;
+    tab.setAttribute("aria-selected", String(selectedHostId === host.id));
+    const name = st.remote ? SHORT_NAMES[host.id] + " → " + SHORT_NAMES[st.remote] : SHORT_NAMES[host.id];
+    tab.innerHTML = '<span class="tab-dot ' + b.cls + '"></span><span>' + name + '</span>';
     tab.onclick = () => selectAndBootHost(host.id);
     termTabs.appendChild(tab);
-  }
-  const sel = selectedHostId ? hostState.get(selectedHostId) : null;
-  if (!sel) { termTitle.textContent = ""; return; }
-  const badge = hostBadge(sel);
-  if (sel.remote) {
-    const remoteName = sel.remote === "su-ai" ? "Stanford" : sel.remote === "bbn-tenex" ? "BBN" : "MIT";
-    termTitle.textContent = "Connected to " + remoteName + " through " + sel.host.name;
-  } else {
-    termTitle.textContent = "You are on " + sel.host.name + " · " + badge.text;
   }
 }
 
 function renderIntro() {
   introCards.innerHTML = "";
   for (const host of HOSTS) {
-    const a = ABOUT[host.id];
     const card = document.createElement("div");
     card.className = "intro-card";
     card.innerHTML =
-      "<h3>" + a.title + "</h3>" +
-      '<div class="place">' + PLACES[host.id] + "</div>" +
-      "<p>" + a.blurb + "</p>";
+      "<h3>" + SHORT_NAMES[host.id] + "</h3>" +
+      '<div class="place">' + ABOUT[host.id] + " · " + host.downloadMB + " MB</div>";
     const btn = document.createElement("button");
     btn.className = host.id === "mit-ai" ? "btn-primary" : "btn-secondary";
     btn.dataset.quickBoot = host.id;
-    btn.textContent = "Start " + host.name + " (" + host.downloadMB + " MB)";
+    btn.textContent = "Start";
+    btn.setAttribute("aria-label", "Start " + SHORT_NAMES[host.id]);
     btn.onclick = () => selectAndBootHost(host.id);
     card.appendChild(btn);
     introCards.appendChild(card);
@@ -339,43 +311,34 @@ function renderActions() {
 
 function renderActionsContent() {
   const st = selectedHostId ? hostState.get(selectedHostId) : null;
+  const list = st ? (ACTIONS[st.host.id] || []).filter(act => {
+    if (!act.when) return true;
+    if (st.phase !== "online") return act.id === "login";
+    return act.when(st);
+  }) : [];
+  const panel = $("actions-panel");
+  panel.hidden = !st || (list.length === 0 && st.phase !== "error" && !actionStatus);
+  const signature = JSON.stringify([selectedHostId, st?.phase, st?.remote, actionRunning, list.map(a => a.id)]);
+  if (renderActionsContent.signature === signature) return;
+  renderActionsContent.signature = signature;
   actionsEl.innerHTML = "";
-  if (!st) {
-    actionsTitle.textContent = "What you can do";
-    const p = document.createElement("div");
-    p.className = "actions-note";
-    p.textContent = "Start a computer on the left. Buttons for that computer will appear here, and each one types a real command into the terminal so you can see what was typed.";
-    actionsEl.appendChild(p);
-    return;
-  }
-  const about = ABOUT[st.host.id];
-  const where = st.remote === "su-ai" ? "Stanford" : st.remote === "bbn-tenex" ? "BBN" : st.remote === "mit-ai" ? "MIT" : st.host.name;
-  actionsTitle.textContent = "Things to do on " + where;
-
-  const ready = st.phase === "online";
-  const list = ACTIONS[st.host.id] || [];
-  let shown = 0;
+  if (!st) return;
   for (const act of list) {
-    if (act.when && ready && !act.when(st)) continue;
-    if (act.when && !ready && act.id !== "login") continue;
-    shown++;
     const btn = document.createElement("button");
     btn.className = "action" + (act.primary ? " primary" : "");
     btn.dataset.action = act.id;
-    btn.disabled = !ready || actionRunning;
-    btn.innerHTML = '<span class="action-label">' + act.label + '</span><span class="action-desc">' + act.desc + (act.cmd ? ' <span class="action-cmd">' + act.cmd + "</span>" : "") + "</span>";
+    btn.disabled = st.phase !== "online" || actionRunning;
+    const label = document.createElement("span");
+    label.className = "action-label";
+    label.textContent = act.label;
+    btn.appendChild(label);
     btn.onclick = () => runAction(st.host.id, act.id);
     actionsEl.appendChild(btn);
   }
-  if (!ready) {
+  if (st.phase === "error") {
     const n = document.createElement("div");
     n.className = "actions-note";
-    n.textContent = st.phase === "error" ? "This computer failed to start." : "The buttons become available once " + st.host.name + " has finished starting.";
-    actionsEl.appendChild(n);
-  } else if (shown === 0) {
-    const n = document.createElement("div");
-    n.className = "actions-note";
-    n.textContent = "Type directly in the terminal.";
+    n.textContent = "Failed to start.";
     actionsEl.appendChild(n);
   }
   const status = document.createElement("div");
@@ -383,38 +346,9 @@ function renderActionsContent() {
   status.id = "actions-status";
   status.textContent = actionStatus;
   actionsEl.appendChild(status);
-  const note = document.createElement("p");
-  note.className = "about-inline";
-  if (st.remote === "su-ai") note.textContent = "You are connected to the Stanford PDP-10, which runs WAITS. Stanford's guest login is LOGIN NET,GUE. WHO lists who is logged in. If Stanford asks for your name, type one and press Enter.";
-  else if (st.remote === "bbn-tenex") note.textContent = "You are connected to the BBN PDP-10, which runs TENEX. Log in as GUEST if asked.";
-  else if (st.remote === "mit-ai") note.textContent = "You are connected to the MIT PDP-10, which runs ITS. Commands usually start with a colon.";
-  else note.textContent = about.blurb;
-  actionsEl.appendChild(note);
 }
 
-function updateSessionChrome() {
-  const st = selectedHostId ? hostState.get(selectedHostId) : null;
-  if (!st || st.phase !== "online") {
-    sessionBar.hidden = true;
-    bootNote.hidden = true;
-    return;
-  }
-  sessionBar.hidden = false;
-  if (st.remote === "su-ai") {
-    sessionBar.textContent = "You are typing to Stanford (WAITS), reached over the ARPANET from " + st.host.name + ".";
-  } else if (st.remote === "bbn-tenex") {
-    sessionBar.textContent = "You are typing to BBN (TENEX), reached over the ARPANET from " + st.host.name + ".";
-  } else if (st.remote === "mit-ai") {
-    sessionBar.textContent = "You are typing to MIT (ITS), reached over the ARPANET from " + st.host.name + ".";
-  } else if (st.host.id === "su-ai") {
-    sessionBar.textContent = "You are on the Stanford operator console. Use the buttons to reach Stanford as a visitor from MIT or BBN.";
-  } else {
-    sessionBar.textContent = "You are on " + st.host.name + ", " + PLACES[st.host.id] + ". Type here, or use a button on the right.";
-  }
-  const note = ABOUT[st.host.id].boot;
-  bootNote.hidden = !note || !!st.remote;
-  bootNote.textContent = note || "";
-}
+function updateSessionChrome() {}
 
 function updateTerminalView() {
   renderTabs();
@@ -440,26 +374,12 @@ function updateTerminalView() {
     termMount.hidden = true;
     termFoot.hidden = true;
     const pct = st.progress.total ? Math.min(100, Math.round(100 * st.progress.loaded / st.progress.total)) : 0;
-    const mbL = (st.progress.loaded / 1e6).toFixed(1);
-    const mbT = (st.progress.total / 1e6).toFixed(1);
     if (st.phase === "downloading") {
-      progTitle.textContent = st.progress.cached
-        ? "Opening the saved " + st.host.name + " disk"
-        : "Downloading the " + st.host.name + " disk: " + mbL + " of " + (st.progress.total ? mbT : st.host.downloadMB) + " MB";
+      progTitle.textContent = st.progress.cached ? "Loading…" : "Downloading " + pct + "%";
       progFill.style.width = (st.progress.cached ? 100 : pct) + "%";
-      progSub.textContent = st.progress.cached
-        ? "This disk was downloaded before and is stored in your browser."
-        : "Only needed once. The disk is stored in your browser, so the next visit starts right away.";
     } else {
-      progTitle.textContent = "Starting " + st.host.name;
+      progTitle.textContent = "Starting…";
       progFill.style.width = "100%";
-      progSub.textContent = "The simulated PDP-10 is booting its operating system. This takes a few seconds.";
-    }
-    for (const li of progSteps.children) {
-      const s = li.dataset.step;
-      li.className = "";
-      if (st.phase === "downloading") { if (s === "download") li.className = "active"; }
-      else { if (s === "download") li.className = "done"; if (s === "boot") li.className = "active"; }
     }
   } else {
     termEmpty.hidden = true;
@@ -699,16 +619,7 @@ function setRoute(st, path, label) {
   updateRouteNote();
 }
 
-function updateRouteNote() {
-  const st = selectedHostId ? hostState.get(selectedHostId) : null;
-  if (st?.route) {
-    const names = st.route.path.map(n => impByNum.get(n)?.site || n);
-    routeNote.hidden = false;
-    routeNote.textContent = "Your connection " + st.route.label + " goes through: " + names.join(", ");
-  } else {
-    routeNote.hidden = true;
-  }
-}
+function updateRouteNote() {}
 
 // ---------------------------------------------------------------- Terminals
 function ensureTerminal(st) {
@@ -922,7 +833,7 @@ for (const container of [actionsEl, termTabs]) {
   });
 }
 
-$("btn-start-tour").onclick = () => selectAndBootHost("mit-ai");
+
 
 // ---------------------------------------------------------------- Guided actions
 let actionRunning = false;
@@ -930,9 +841,7 @@ let actionStatus = "";
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 function setStatus(s) {
-  actionStatus = s;
-  const el = $("actions-status");
-  if (el) el.textContent = s;
+  actionStatus = "";
 }
 
 async function waitOnline(hostId, timeout = 180000) {

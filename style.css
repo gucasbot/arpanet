@@ -359,3 +359,14 @@ h1 {
   line-height: 1.45;
 }
 .term-title { font-size: 13px; color: #111827; font-weight: 600; }
+
+/* Minimal interface */
+[hidden] { display: none !important; }
+.term-empty { cursor: default; }
+.term-mount, .term-mount .xterm { cursor: text; }
+.intro { width: 100%; }
+.actions-status:empty { display: none; }
+.footer, .footer p { white-space: nowrap; }
+@media (max-width: 600px) {
+  .footer, .footer p { white-space: normal; font-size: 10px; }
+}
