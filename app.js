@@ -1,3 +1,4 @@
+import { createConsoleFilter } from "./console-filter.mjs";
 import {
   createNetSAB, createConsoleSAB, pushConsoleInput,
   CHAN_BASE_I32, CHAN_STRIDE_I32,
@@ -769,6 +770,32 @@ function writeToTerminal(st, text) {
   else st.pendingBytes.push(text);
 }
 
+function receiveOutput(st, text) {
+  if (!text) return;
+  st.textBuf += text;
+  st.outputCount = (st.outputCount || 0) + text.length;
+  st.lastOutputAt = performance.now();
+  if (st.textBuf.length > 64000) st.textBuf = st.textBuf.slice(-48000);
+  trackSession(st, text);
+  let display = filterNoise(st, text);
+  display = rewriteErase(st, display);
+  st.displayBuf = ((st.displayBuf || "") + display).slice(-64000);
+  writeToTerminal(st, display);
+  if (st.phase !== "online") {
+    const hostId = st.host.id;
+    if (
+      (hostId === "bbn-tenex" && st.textBuf.includes("TENEX IN OPERATION")) ||
+      (hostId === "mit-ai" && st.textBuf.includes("IN OPERATION")) ||
+      (hostId === "su-ai" && st.textBuf.includes("DDT STARTS AT"))
+    ) {
+      st.phase = "online";
+      st.onlineMs = performance.now() - st.bootStartMs;
+      startConsole(st);
+    }
+  }
+  updateTerminalView();
+}
+
 function bootHost(hostId) {
   if (!hasSAB) return;
   const st = hostState.get(hostId);
@@ -790,25 +817,17 @@ function bootHost(hostId) {
       if (msg.backend) st.backend = msg.backend;
       updateTerminalView();
     } else if (msg.type === "output") {
-      const raw = new TextDecoder("latin1").decode(new Uint8Array(msg.bytes));
-      st.textBuf += raw;
-      if (st.textBuf.length > 64000) st.textBuf = st.textBuf.slice(-48000);
-      trackSession(st, raw);
-      let text = filterNoise(st, raw);
-      text = rewriteErase(st, text);
-      writeToTerminal(st, text);
-      if (st.phase !== "online") {
-        if (
-          (hostId === "bbn-tenex" && st.textBuf.includes("TENEX IN OPERATION")) ||
-          (hostId === "mit-ai" && st.textBuf.includes("IN OPERATION")) ||
-          (hostId === "su-ai" && st.textBuf.includes("DDT STARTS AT"))
-        ) {
-          st.phase = "online";
-          st.onlineMs = performance.now() - st.bootStartMs;
-          startConsole(st);
-        }
+      const original = new TextDecoder("latin1").decode(new Uint8Array(msg.bytes));
+      st.rawBuf = ((st.rawBuf || "") + original).slice(-64000);
+      st.consoleFilter ||= createConsoleFilter(hostId);
+      clearTimeout(st.filterTimer);
+      const filtered = st.consoleFilter.push(original);
+      receiveOutput(st, filtered);
+      if (st.consoleFilter.pending()) {
+        st.filterTimer = setTimeout(() => {
+          receiveOutput(st, st.consoleFilter.flush());
+        }, 180);
       }
-      updateTerminalView();
     } else if (msg.type === "error") {
       st.phase = "error";
       st.error = msg.error;
@@ -1358,6 +1377,20 @@ if (window.ResizeObserver) {
   }).observe(termMount);
 }
 
+function terminalTranscript(st) {
+  if (!st.term || !st.opened) return st.displayBuf || st.pendingBytes?.join("") || "";
+  const b = st.term.buffer.active;
+  const lines = [];
+  for (let i = 0; i < b.length; i++) {
+    const l = b.getLine(i);
+    if (!l) continue;
+    const text = l.translateToString(true);
+    if (l.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  return lines.join("\n").replace(/\s+$/, "");
+}
+
 window.__arpanet = {
   getState: () => ({
     totalPackets,
@@ -1376,6 +1409,9 @@ window.__arpanet = {
       remote: s.remote,
       textTail: s.textBuf.slice(-800),
       textBuf: s.textBuf,
+        remoteLoggedIn: s.remoteLoggedIn,
+        raw: s.rawBuf || "",
+        display: terminalTranscript(s),
     }])),
   }),
   bootHost: (id) => selectAndBootHost(id),
