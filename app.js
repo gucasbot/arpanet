@@ -662,9 +662,18 @@ function ensureTerminal(st) {
 // ITS and TENEX finish booting with no interactive command prompt attached
 // to the console. Wake each shell before delivering the user's keystrokes.
 function startConsole(st) {
-  if (st.consoleReady || st.host.id === "su-ai") return;
+  if (st.consoleReady) return;
+  if (st.host.id === "su-ai") {
+    const queued = st.startQueue || [];
+    st.startQueue = [];
+    for (const item of queued) {
+      if (item.erase) sendErase(st);
+      else hostInput(st, item.data);
+    }
+    return;
+  }
   st.consoleStarting = true;
-  st.startQueue = [];
+  st.startQueue ||= [];
   st.consoleReady = (async () => {
     const mit = st.host.id === "mit-ai";
     const delay = (ms) => new Promise(r => setTimeout(r, ms));
@@ -726,8 +735,27 @@ function focusTerminal() {
   if (st?.term && st.opened) st.term.focus();
 }
 
+// WAITS prints years as an offset from 1900. Display those dates using
+// four-digit years, including dates split across output chunks.
 function writeToTerminal(st, text) {
   if (!text) return;
+  if (st.host.id === "su-ai" || st.remote === "su-ai") {
+    let out = "";
+    let history = st.waitsDateHistory || "";
+    for (const c of text) {
+      out += c;
+      history = (history + c).slice(-12);
+      const m = /\d[- ](?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[- ](1\d\d)$/i.exec(history);
+      if (m) {
+        let remove = 3;
+        while (remove && out.length) { out = out.slice(0, -1); remove--; }
+        out += "\b \b".repeat(remove) + String(1900 + Number(m[1]));
+        history = "";
+      }
+    }
+    st.waitsDateHistory = history;
+    text = out;
+  }
   if (st.opened) st.term.write(text, () => st.term.scrollToBottom());
   else st.pendingBytes.push(text);
 }
@@ -806,7 +834,8 @@ termMount.addEventListener("mouseup", () => {
 // Typing after clicking a machine tab or an action should still reach the terminal.
 document.addEventListener("keydown", (e) => {
   const st = selectedHostId ? hostState.get(selectedHostId) : null;
-  if (!st?.term || !st.opened || termMount.hidden) return;
+  if (!st?.term || st.phase === "error" || st.phase === "idle") return;
+  if ((!st.opened || termMount.hidden) && st.phase === "online") return;
   const target = e.target;
   if (target instanceof Element && st.el.contains(target)) return;
   if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']")) return;
