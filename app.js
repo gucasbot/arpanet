@@ -1276,7 +1276,7 @@ async function executeAction(st, act) {
     selectAndBootHost(act.from);
     await waitOnline(act.from);
     if (src.remote === "su-ai") return;
-    if (src.remote) throw new Error("Disconnect " + SHORT_NAMES[act.from] + " from its current computer first.");
+    if (src.remote) await disconnectHost(src);
     if (!src.loggedIn) await loginLocal(src);
     await executeAction(src, ACTIONS[act.from].find(a => a.id === "stanford"));
     return;
