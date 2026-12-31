@@ -15,6 +15,7 @@ const MIME = {
   ".wasm": "application/wasm",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".woff": "font/woff",
   ".png": "image/png",
   ".gif": "image/gif",
   ".mp4": "video/mp4",

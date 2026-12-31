@@ -7,6 +7,7 @@
   <meta name="description" content="The September 1973 ARPANET running locally in WebAssembly: 10 original Honeywell 316 IMP routers and 3 vintage PDP-10 computers (MIT ITS, Stanford WAITS, BBN TENEX)." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <script src="./coi-serviceworker.min.js"></script>
+  <link rel="preload" href="./vendor/fonts/IBMPlexMono-Regular.woff" as="font" type="font/woff" crossorigin />
   <link rel="stylesheet" href="./vendor/xterm.css" />
   <link rel="stylesheet" href="./style.css" />
 </head>
@@ -58,7 +59,7 @@
             <canvas id="map-canvas"></canvas>
           </div>
           <div class="map-legend">
-            <span class="leg"><i class="sw sw-live"></i>IMP</span>
+            <span class="leg"><i class="sw sw-live"></i>IMP (router)</span>
             <span class="leg"><i class="sw sw-host"></i>Computer</span>
             <span class="leg"><i class="sw sw-pkt"></i>Packet</span>
             <span class="leg"><i class="sw sw-route"></i>Route</span>

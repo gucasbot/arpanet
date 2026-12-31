@@ -147,7 +147,7 @@ const SHORT_NAMES = { "mit-ai": "MIT", "su-ai": "Stanford", "bbn-tenex": "BBN" }
 const ABOUT = {
   "mit-ai": "MIT AI Lab · ITS",
   "su-ai": "Stanford AI Lab · WAITS",
-  "bbn-tenex": "ARPANET contractor · TENEX",
+  "bbn-tenex": "Bolt Beranek and Newman · TENEX",
 };
 
 // Route paths (IMP numbers) for highlighting
@@ -639,16 +639,16 @@ function ensureTerminal(st) {
   el.style.display = "none";
   termMount.appendChild(el);
   const term = new window.Terminal({
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+    fontFamily: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
     fontSize: 16,
     lineHeight: 1.25,
     cursorBlink: true,
     convertEol: false,
     scrollback: 5000,
     theme: {
-      background: "#0f1115",
-      foreground: "#e6e8eb",
-      cursor: "#93c5fd",
+      background: "#14201a",
+      foreground: "#d8e8c9",
+      cursor: "#d8e8c9",
     },
   });
   const fit = new window.FitAddon.FitAddon();
@@ -1068,17 +1068,12 @@ function activeRouteEdges() {
   return set;
 }
 
-const MAP_COLORS = {
-  paper: { bg: "#fcfaf3", ink: "#292923", muted: "#777365", hist: "#c1bbaa", histText: "#8a8474", host: "#245b78", route: "#b65b25", packet: "#245b78" },
-  blue: { bg: "#f4f7f6", ink: "#17364b", muted: "#627b87", hist: "#bac9cd", histText: "#738a93", host: "#9b4e25", route: "#b45425", packet: "#176b86" },
-};
-const variant = new URLSearchParams(location.search).get("variant") === "blue" ? "blue" : "paper";
-document.documentElement.dataset.variant = variant;
+const MAP_COLOR = { bg: "#fcfaf3", ink: "#292923", muted: "#777365", hist: "#bdb6a3", histText: "#777164", host: "#245b78", route: "#b65b25", packet: "#245b78" };
 
 let mapLabelCache = null;
 
 function getMapLabels(ctx, W, H) {
-  const family = variant === "blue" ? '"IBM Plex Mono"' : '"Courier Prime"';
+  const family = '"Courier Prime"';
   const fontReady = document.fonts ? document.fonts.status : "";
   const key = W + "x" + H + family + fontReady;
   if (mapLabelCache?.key === key) return mapLabelCache.labels;
@@ -1184,7 +1179,7 @@ function drawMap(now) {
     mapCanvas.height = Math.floor(H * dpr);
   }
   const ctx = mapCanvas.getContext("2d");
-  const C = MAP_COLORS[variant];
+  const C = MAP_COLOR;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
@@ -1277,13 +1272,6 @@ function drawMap(now) {
   for (const l of getMapLabels(ctx, W, H)) {
     const color = l.kind === "host" ? C.host : l.kind === "hist" ? C.histText : C.ink;
     const cx = l.x + l.w / 2, cy = l.y + l.h / 2;
-    if (l.extra >= 19) {
-      const tx = Math.max(l.x, Math.min(l.nx, l.x + l.w));
-      const ty = Math.max(l.y, Math.min(l.ny, l.y + l.h));
-      ctx.strokeStyle = l.kind === "hist" ? C.hist : color;
-      ctx.lineWidth = .8;
-      ctx.beginPath(); ctx.moveTo(l.nx, l.ny); ctx.lineTo(tx, ty); ctx.stroke();
-    }
     ctx.font = l.font;
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
@@ -1301,8 +1289,19 @@ if (document.fonts) {
   Promise.all([
     document.fonts.load('700 11px "Courier Prime"'),
     document.fonts.load('400 11px "Courier Prime"'),
-    document.fonts.load('700 11px "IBM Plex Mono"'),
-  ]).then(() => { mapLabelCache = null; }).catch(() => {});
+    document.fonts.load('400 16px "IBM Plex Mono"'),
+  ]).then(() => {
+    mapLabelCache = null;
+    for (const st of hostState.values()) {
+      if (st.term && st.opened) {
+        const size = st.term.options.fontSize;
+        st.term.options.fontSize = size + 1;
+        st.term.options.fontSize = size;
+        st.term.options.fontFamily = '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        try { st.fit.fit(); } catch {}
+      }
+    }
+  }).catch(() => {});
 }
 
 mapCanvas.addEventListener("click", (ev) => {
