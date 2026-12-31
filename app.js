@@ -147,7 +147,7 @@ const SHORT_NAMES = { "mit-ai": "MIT", "su-ai": "Stanford", "bbn-tenex": "BBN" }
 const ABOUT = {
   "mit-ai": "MIT AI Lab · ITS",
   "su-ai": "Stanford AI Lab · WAITS",
-  "bbn-tenex": "Bolt Beranek and Newman · TENEX",
+  "bbn-tenex": "Cambridge research lab · TENEX",
 };
 
 // Route paths (IMP numbers) for highlighting
@@ -998,13 +998,14 @@ async function runAction(hostId, actionId) {
 let hostHitBoxes = [];
 
 function getNodeXY(key, W, H) {
-  const padX = W < 360 ? 25 : 32, padY = 24;
+  const padX = W < 360 ? 25 : 28, padY = 24;
+  const padRight = W >= 600 ? 84 : W >= 340 ? 68 : 25;
   const minX = 2.4, maxX = 54.3, minY = 7.7, maxY = 35.3;
   // Use some of the spare height for readable labels without stretching the drawing on tall screens.
   const drawH = Math.min(H, Math.max(W * 0.94, Math.min(H, 240)));
   const offsetY = Math.max(0, (H - drawH) / 2);
   const proj = (pos) => [
-    padX + ((pos[0] - minX) / (maxX - minX)) * (W - padX * 2),
+    padX + ((pos[0] - minX) / (maxX - minX)) * (W - padX - padRight),
     offsetY + padY + ((pos[1] - minY) / (maxY - minY)) * (drawH - padY * 2),
   ];
   if (typeof key === "number") {
@@ -1016,9 +1017,9 @@ function getNodeXY(key, W, H) {
     const h = HOSTS.find(x => x.id === hid);
     const [ix, iy] = getNodeXY(h.imp, W, H);
     const scale = Math.max(1, Math.min(1.45, W / 460));
-    if (hid === "mit-ai") return [ix - 24 * scale, iy + 38 * scale];
-    if (hid === "su-ai") return [ix + 35 * scale, iy + 32 * scale];
-    if (hid === "bbn-tenex") return [ix - 48 * scale, iy + 3 * scale];
+    if (hid === "mit-ai") return [ix - 16 * scale, iy + 48 * scale];
+    if (hid === "su-ai") return [ix + 35 * scale, iy + 30 * scale];
+    if (hid === "bbn-tenex") return [ix - 42 * scale, iy + 32 * scale];
     return [ix, iy + 24];
   }
   return [W / 2, H / 2];
@@ -1071,6 +1072,17 @@ function activeRouteEdges() {
 const MAP_COLOR = { bg: "#fcfaf3", ink: "#292923", muted: "#777365", hist: "#bdb6a3", histText: "#777164", host: "#245b78", route: "#b65b25", packet: "#245b78" };
 
 let mapLabelCache = null;
+
+// Fixed positions keep each live router and computer label next to its own node.
+const PRIMARY_LABELS = {
+  34: ["above", 0], 4: ["above", -5], 12: ["below", -8],
+  6: ["above", 0], 31: ["above", 2], 5: ["above", 3],
+  16: ["above", 0], 2: ["right", 0], 11: ["right", 0],
+  49: ["right", 0],
+  "host:mit-ai": ["left", 0],
+  "host:su-ai": ["below", 0],
+  "host:bbn-tenex": ["left", 0],
+};
 
 function getMapLabels(ctx, W, H) {
   const family = '"Courier Prime"';
@@ -1133,6 +1145,19 @@ function getMapLabels(ctx, W, H) {
       positions.forEach(([cx, cy], i) => candidates.push({ x: cx, y: cy, w, h, extra, i }));
     }
     let best = null;
+    const fixed = PRIMARY_LABELS[item.id];
+    if (fixed && W >= 340) {
+      const [dir, dx] = fixed;
+      let cx, cy;
+      if (dir === "above") { cx = x - w / 2; cy = y - 9 - h; }
+      else if (dir === "below") { cx = x - w / 2; cy = y + 9; }
+      else if (dir === "left") { cx = x - 10 - w; cy = y - h / 2; }
+      else { cx = x + 10; cy = y - h / 2; }
+      cx = Math.max(3, Math.min(W - w - 3, cx + dx));
+      cy = Math.max(3, Math.min(H - h - 3, cy));
+      labels.push({ ...item, x: cx, y: cy, w, h, font, nx: x, ny: y });
+      continue;
+    }
     for (const c of candidates) {
       let score = c.extra * 1.8 + c.i * .25;
       let collision = false;

@@ -30,3 +30,4 @@ Runs headless Chromium end-to-end: boots all 10 IMPs, verifies routing convergen
 - **SIMH:** Honeywell 316 IMP simulator. **ka10-simh:** Richard Cornwell / Angelo Papenhoff PDP-10 KA10 simulator. Both compiled to WebAssembly with Emscripten.
 - **Vintage systems:** BBN IMP 3050 (1973), MIT-AI ITS 1652, Stanford SU-AI WAITS 6.17/K (SAILDART archive), BBN-TENEX 1.34.0.
 - **Terminal:** xterm.js 5.5.0 + xterm-addon-fit, **COOP/COEP fallback:** coi-serviceworker.
+- **Fonts:** [Courier Prime](https://github.com/quoteunquoteapps/CourierPrime) and [IBM Plex Mono](https://github.com/IBM/plex), under the SIL Open Font License (see [license](vendor/fonts/LICENSE)).
