@@ -382,3 +382,7 @@ h1 {
 .intro-card button { align-self: stretch; }
 .map-card { flex: 1; min-height: 210px; display: flex; }
 .map-wrap { flex: 1; height: auto; min-height: 210px; }
+
+/* Keep the map at its original proportions. */
+.map-card { display: flex; flex: 0 0 auto; }
+.map-wrap { flex: 0 0 auto; width: 100%; height: auto; min-height: 0; aspect-ratio: 3 / 2; }
